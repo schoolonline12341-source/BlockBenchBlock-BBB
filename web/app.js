@@ -1067,6 +1067,14 @@ async function loadTextureFromUrl(url, label, setDims = true) {
   setTexture(img, label);
 }
 
+// Best-effort bundled texture so the showcase crate looks right (used at
+// startup and when Crate is picked from New after a preset switch cleared
+// the previous texture).
+function bindBundledTexture() {
+  loadTextureFromUrl('examples/textures/crate.png', 'bundled crate', false)
+    .catch(() => loadTextureFromUrl('examples/textures/stone.png', 'bundled stone', false).catch(() => {}));
+}
+
 async function loadTextureFile(file) {
   const url = URL.createObjectURL(file);
   try { await loadTextureFromUrl(url, file.name); }
@@ -1347,6 +1355,9 @@ function buildNewMenu() {
       try { localStorage.removeItem(AUTOSAVE_KEY); } catch {}
       state.model = PRESETS[name]();
       clearTextureState();
+      // The crate preset ships with a bundled texture (bound at startup);
+      // restore it so New > Crate looks like first load again.
+      if (name === 'crate') bindBundledTexture();
       state.selection = null;
       closeMenus();
       renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
@@ -1620,6 +1631,4 @@ initServerStatus();
 draw();
 updateUndoRedoButtons();
 if (state._autosaveRestored) toast('Restored your autosaved project — choose a New preset to start fresh.');
-// Best-effort bundled texture so the showcase crate looks right immediately.
-loadTextureFromUrl('examples/textures/crate.png', 'bundled crate', false)
-  .catch(() => loadTextureFromUrl('examples/textures/stone.png', 'bundled stone', false).catch(() => {}));
+bindBundledTexture();
