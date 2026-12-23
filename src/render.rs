@@ -91,9 +91,25 @@ pub fn render_pixels(model: &Model, texture: Option<&RgbaImage>, opts: &RenderOp
         (min[1] + max[1]) / 2.0,
         (min[2] + max[2]) / 2.0,
     ];
-    let span = (max[0] - min[0]).max(max[1] - min[1]).max(max[2] - min[2]).max(1.0);
-    let scale = (size as f64 * 0.82) / span;
-    let (cx, cy) = (size as f64 / 2.0, size as f64 / 2.0);
+    // Fit-to-frame: project bounds corners, scale projected box to 92%.
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    for &px in &[min[0], max[0]] {
+        for &py in &[min[1], max[1]] {
+            for &pz in &[min[2], max[2]] {
+                let q = project_point(
+                    [px - center[0], py - center[1], pz - center[2]],
+                    opts.yaw, opts.pitch, 1.0, 0.0, 0.0,
+                );
+                min_x = min_x.min(q.x); max_x = max_x.max(q.x);
+                min_y = min_y.min(q.y); max_y = max_y.max(q.y);
+            }
+        }
+    }
+    let fit_w = if max_x > min_x { (size as f64 * 0.92) / (max_x - min_x) } else { 1.0 };
+    let fit_h = if max_y > min_y { (size as f64 * 0.92) / (max_y - min_y) } else { 1.0 };
+    let scale = fit_w.min(fit_h);
+    let cx = size as f64 / 2.0 - ((min_x + max_x) / 2.0) * scale;
+    let cy = size as f64 / 2.0 - ((min_y + max_y) / 2.0) * scale;
 
     struct Prepared {
         pts: [Projected; 4],

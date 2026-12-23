@@ -1,5 +1,5 @@
 // Render example previews using the shared core rasterizer.
-// Run: node tools/gen_preview.mjs  ->  docs/img/crate.png, docs/img/full.png
+// Run: node tools/gen_preview.mjs  ->  docs/img/{crate,full,slab,pillar,stairs}.png (512x512)
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +38,9 @@ mkdirSync(join(root, 'docs', 'img'), { recursive: true });
 const jobs = [
   ['crate', 'examples/textures/crate.png', 'docs/img/crate.png'],
   ['full', 'examples/textures/stone.png', 'docs/img/full.png'],
+  ['slab', 'examples/textures/stone.png', 'docs/img/slab.png'],
   ['pillar', 'examples/textures/stone.png', 'docs/img/pillar.png'],
+  ['stairs', 'examples/textures/stone.png', 'docs/img/stairs.png'],
 ];
 for (const [preset, texPath, outPath] of jobs) {
   const texture = decodePngRgba(join(root, texPath));

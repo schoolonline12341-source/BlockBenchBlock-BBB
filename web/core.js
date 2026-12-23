@@ -759,11 +759,21 @@ export function renderPixels(model, texture, opts = {}) {
     (bounds.min[1] + bounds.max[1]) / 2,
     (bounds.min[2] + bounds.max[2]) / 2,
   ];
-  const span = Math.max(
-    bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2], 1,
-  );
-  const scale = (size * 0.82) / span;
-  const cx = size / 2, cy = size / 2;
+  // Fit-to-frame: project the bounds corners and scale so the whole
+  // projected box fits (some orientations project taller than wide).
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const cxp of [bounds.min[0], bounds.max[0]])
+    for (const cyp of [bounds.min[1], bounds.max[1]])
+      for (const czp of [bounds.min[2], bounds.max[2]]) {
+        const q = projectPoint([cxp - center[0], cyp - center[1], czp - center[2]], yaw, pitch, 1, 0, 0);
+        minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+        minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+      }
+  const fitW = (maxX - minX) > 0 ? (size * 0.92) / (maxX - minX) : 1;
+  const fitH = (maxY - minY) > 0 ? (size * 0.92) / (maxY - minY) : 1;
+  const scale = Math.min(fitW, fitH);
+  const cx = size / 2 - ((minX + maxX) / 2) * scale;
+  const cy = size / 2 - ((minY + maxY) / 2) * scale;
 
   const faces = collectFaces(model).map((f) => {
     const pts = f.corners.map((p) => projectPoint(sub(p, center), yaw, pitch, scale, cx, cy));

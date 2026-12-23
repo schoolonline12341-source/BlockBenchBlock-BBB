@@ -7,6 +7,9 @@ offline and in CI.
 
 ![Crate block rendered by the BBB core](docs/img/crate.png)
 ![Full stone block rendered by the BBB core](docs/img/full.png)
+![Slab block rendered by the BBB core](docs/img/slab.png)
+![Pillar block rendered by the BBB core](docs/img/pillar.png)
+![Stairs block rendered by the BBB core](docs/img/stairs.png)
 
 ## Why
 
