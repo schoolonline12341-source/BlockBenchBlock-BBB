@@ -428,6 +428,26 @@ export function validateModel(model) {
       }
     }
   }
+  {
+    const p = model.block_props || {};
+    const badNum = (v, label, allowZero = true) => {
+      if (v == null) return;
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (!allowZero && v === 0)) {
+        err('BBB030', `${label} "${v}" is invalid (must be a number >= 0)`, '$.block_props');
+      }
+    };
+    badNum(p.destroy_time, 'destroy_time');
+    badNum(p.explosion_resistance, 'explosion_resistance');
+    badNum(p.friction, 'friction');
+    for (const [v, label] of [[p.flammable_catch, 'flammable_catch'], [p.flammable_destroy, 'flammable_destroy']]) {
+      if (v != null && (!Number.isInteger(v) || v < 0 || v > 100)) {
+        err('BBB030', `${label} "${v}" is invalid (integer 0..100)`, '$.block_props');
+      }
+    }
+    if (p.map_color && !/^#[0-9a-fA-F]{6}$/.test(p.map_color)) {
+      err('BBB032', `map_color "${p.map_color}" must look like "#RRGGBB"`, '$.block_props.map_color');
+    }
+  }
   if (!['1.12.0', '1.14.0', '1.16.0'].includes(model.format_version)) {
     warn('BBB002', `format_version "${model.format_version}" is not a known Bedrock geometry version (1.12.0 recommended for blocks)`, '$.format_version');
   }
@@ -767,8 +787,10 @@ export function exportSnippets(model, opts = {}) {
   }
   const identifier = `${namespace}:${short}`;
   const textureName = opts.texture || short;
-  const sound = opts.sound || 'stone';
   const props = model.block_props || {};
+  // Sound group lives in RP blocks.json (the minecraft:sound component
+  // needs format_version >= 1.26.20; blocks.json is its documented equal).
+  const sound = opts.sound || props.sound || 'stone';
   const description = { identifier };
   {
     const category = props.category ?? 'construction';
@@ -797,6 +819,26 @@ export function exportSnippets(model, opts = {}) {
     const texKey = opts.textureMap?.[name] || name;
     materialInstances[name] = materialEntry(texKey);
   }
+  const components = {
+    'minecraft:geometry': { identifier: model.identifier },
+    'minecraft:material_instances': materialInstances,
+    'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
+    'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
+  };
+  if (props.destroy_time != null) {
+    components['minecraft:destructible_by_mining'] = { seconds_to_destroy: props.destroy_time };
+  }
+  if (props.explosion_resistance != null) {
+    components['minecraft:destructible_by_explosion'] = { explosion_resistance: props.explosion_resistance };
+  }
+  if (props.friction != null) components['minecraft:friction'] = props.friction;
+  if (props.map_color) components['minecraft:map_color'] = props.map_color;
+  if (props.flammable) {
+    components['minecraft:flammable'] = {
+      catch_chance_modifier: props.flammable_catch ?? 50,
+      destroy_chance_modifier: props.flammable_destroy ?? 0,
+    };
+  }
   const voxel_shape = {
     'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
     'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
@@ -811,15 +853,10 @@ export function exportSnippets(model, opts = {}) {
       'format_version': '1.21.50',
       'minecraft:block': {
         description,
-        components: {
-          'minecraft:geometry': { identifier: model.identifier },
-          'minecraft:material_instances': materialInstances,
-          'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
-          'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
-        },
+        components,
       },
     },
-    lang_entry: `tile.${identifier}.name=${(opts.displayName || short)}`,
+    lang_entry: `tile.${identifier}.name=${(opts.displayName || props.display_name || short)}`,
     voxel_shape,
   };
 }

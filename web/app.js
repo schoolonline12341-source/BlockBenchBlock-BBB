@@ -647,6 +647,33 @@ function checkRow(label, value, onChange) {
   return row;
 }
 
+function numRow(label, value, onChange) {
+  const row = document.createElement('div');
+  row.className = 'prop-row';
+  const lab = document.createElement('label'); lab.textContent = label;
+  row.appendChild(lab);
+  row.appendChild(numInput(value, onChange, '1'));
+  return row;
+}
+
+/// Number row where blank means "unset" (null) — for optional components.
+function optNumRow(label, value, onChange) {
+  const row = document.createElement('div');
+  row.className = 'prop-row';
+  const lab = document.createElement('label'); lab.textContent = `${label} (blank = default)`;
+  const input = document.createElement('input');
+  input.type = 'number'; input.step = '0.1';
+  input.value = value == null ? '' : value;
+  input.placeholder = 'default';
+  input.addEventListener('input', () => {
+    if (input.value === '') { onChange(null); return; }
+    const v = parseFloat(input.value);
+    if (Number.isFinite(v)) onChange(v);
+  });
+  row.appendChild(lab); row.appendChild(input);
+  return row;
+}
+
 function renderBlockProps() {
   const wrap = $('#block-props');
   if (!wrap) return;
@@ -660,6 +687,15 @@ function renderBlockProps() {
   wrap.appendChild(selectRow('Render method', ['opaque', 'alpha_test', 'alpha_test_single_sided', 'blend', 'double_sided', 'blend_to_opaque', 'alpha_test_single_sided_to_opaque'], p.render_method || 'opaque', (v) => { p.render_method = v; changed(); }));
   wrap.appendChild(checkRow('Ambient occlusion', p.ambient_occlusion !== false, (v) => { p.ambient_occlusion = v; changed(); }));
   wrap.appendChild(checkRow('Face dimming', p.face_dimming, (v) => { p.face_dimming = v; changed(); }));
+  wrap.appendChild(textRow('Display name', p.display_name || '', (v) => { p.display_name = v; }));
+  wrap.appendChild(optNumRow('Destroy time (s)', p.destroy_time, (v) => { p.destroy_time = v; changed(); }));
+  wrap.appendChild(optNumRow('Explosion resistance', p.explosion_resistance, (v) => { p.explosion_resistance = v; changed(); }));
+  wrap.appendChild(optNumRow('Friction', p.friction, (v) => { p.friction = v; changed(); }));
+  wrap.appendChild(textRow('Map colour', p.map_color || '', (v) => { p.map_color = v; validateSoon(); }));
+  wrap.appendChild(textRow('Sound group', p.sound || 'stone', (v) => { p.sound = v; }));
+  wrap.appendChild(checkRow('Flammable', p.flammable, (v) => { p.flammable = v; changed(); }));
+  wrap.appendChild(numRow('Flammable catch', p.flammable_catch ?? 50, (v) => { p.flammable_catch = v; validateSoon(); }));
+  wrap.appendChild(numRow('Flammable destroy', p.flammable_destroy ?? 0, (v) => { p.flammable_destroy = v; validateSoon(); }));
 }
 
 // -------------------------------------------------------------- validation -

@@ -362,6 +362,33 @@ ok('named material instances: per-face textures, shared render method, validator
   assert.ok(validateModel(badRm).some((i) => i.code === 'BBB029'));
 });
 
+ok('block behaviour components: mining/explosion/friction/map/flammable/sound', () => {
+  const m = PRESETS.slab();
+  Object.assign(m.block_props, {
+    destroy_time: 2.5, explosion_resistance: 6, friction: 0.4,
+    map_color: '#00ff00', flammable: true, flammable_catch: 30, flammable_destroy: 10,
+    sound: 'wood', display_name: 'My Slab',
+  });
+  const s = exportSnippets(m);
+  const c = s.block_definition['minecraft:block'].components;
+  assert.deepEqual(c['minecraft:destructible_by_mining'], { seconds_to_destroy: 2.5 });
+  assert.deepEqual(c['minecraft:destructible_by_explosion'], { explosion_resistance: 6 });
+  assert.equal(c['minecraft:friction'], 0.4);
+  assert.equal(c['minecraft:map_color'], '#00ff00');
+  assert.deepEqual(c['minecraft:flammable'], { catch_chance_modifier: 30, destroy_chance_modifier: 10 });
+  assert.equal(s.blocks_json_entry['bbb:slab_block'].sound, 'wood');
+  assert.match(s.lang_entry, /tile\.bbb:slab_block\.name=My Slab$/);
+  const d = exportSnippets(PRESETS.slab()).block_definition['minecraft:block'].components;
+  assert.equal(d['minecraft:destructible_by_mining'], undefined);
+  assert.equal(d['minecraft:map_color'], undefined);
+  const bad = PRESETS.slab();
+  bad.block_props.destroy_time = -1;
+  bad.block_props.map_color = '#12';
+  const codes = validateModel(bad).map((i) => i.code);
+  assert.ok(codes.includes('BBB030'), codes.join(','));
+  assert.ok(codes.includes('BBB032'), codes.join(','));
+});
+
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const files = readdirSync(join(root, 'examples')).filter((f) => f.endsWith('.geo.json')).sort();

@@ -1143,7 +1143,11 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
     let ns = resolve_namespace(m, namespace)?;
     let identifier = format!("{}:{}", ns, short);
     let tex = texture.unwrap_or(&short).to_string();
-    let snd = sound.unwrap_or("stone").to_string();
+    let snd = match sound {
+        Some(s) => s.to_string(),
+        None if !m.block_props.sound.is_empty() => m.block_props.sound.clone(),
+        None => "stone".to_string(),
+    };
     let blocks_entry = json::obj(vec![(
         &identifier.clone(),
         json::obj(vec![
@@ -1166,6 +1170,57 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
         }
     }
     let (box_origin, box_size) = block_box(m);
+    let mut component_pairs: Vec<(String, Value)> = vec![
+        (
+            "minecraft:geometry".to_string(),
+            json::obj(vec![("identifier", Value::Str(m.identifier.clone()))]),
+        ),
+        ("minecraft:material_instances".to_string(), material_instances_value(m, &tex)),
+        (
+            "minecraft:collision_box".to_string(),
+            json::obj(vec![
+                ("origin", json::num_vec(box_origin)),
+                ("size", json::num_vec(box_size)),
+            ]),
+        ),
+        (
+            "minecraft:selection_box".to_string(),
+            json::obj(vec![
+                ("origin", json::num_vec(box_origin)),
+                ("size", json::num_vec(box_size)),
+            ]),
+        ),
+    ];
+    {
+        let p = &m.block_props;
+        if let Some(t) = p.destroy_time {
+            component_pairs.push((
+                "minecraft:destructible_by_mining".to_string(),
+                json::obj(vec![("seconds_to_destroy", Value::Num(t))]),
+            ));
+        }
+        if let Some(r) = p.explosion_resistance {
+            component_pairs.push((
+                "minecraft:destructible_by_explosion".to_string(),
+                json::obj(vec![("explosion_resistance", Value::Num(r))]),
+            ));
+        }
+        if let Some(f) = p.friction {
+            component_pairs.push(("minecraft:friction".to_string(), Value::Num(f)));
+        }
+        if !p.map_color.is_empty() {
+            component_pairs.push(("minecraft:map_color".to_string(), Value::Str(p.map_color.clone())));
+        }
+        if p.flammable {
+            component_pairs.push((
+                "minecraft:flammable".to_string(),
+                json::obj(vec![
+                    ("catch_chance_modifier", Value::Num(p.flammable_catch)),
+                    ("destroy_chance_modifier", Value::Num(p.flammable_destroy)),
+                ]),
+            ));
+        }
+    }
     let block_def = json::obj(vec![
         ("format_version", Value::Str("1.21.50".to_string())),
         (
@@ -1175,34 +1230,19 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
                     "description",
                     json::obj(description_fields),
                 ),
-                (
-                    "components",
-                    json::obj(vec![
-                        (
-                            "minecraft:geometry",
-                            json::obj(vec![("identifier", Value::Str(m.identifier.clone()))]),
-                        ),
-                        ("minecraft:material_instances", material_instances_value(m, &tex)),
-                        (
-                            "minecraft:collision_box",
-                            json::obj(vec![
-                                ("origin", json::num_vec(box_origin)),
-                                ("size", json::num_vec(box_size)),
-                            ]),
-                        ),
-                        (
-                            "minecraft:selection_box",
-                            json::obj(vec![
-                                ("origin", json::num_vec(box_origin)),
-                                ("size", json::num_vec(box_size)),
-                            ]),
-                        ),
-                    ]),
-                ),
+                ("components", Value::Obj(component_pairs)),
             ]),
         ),
     ]);
-    let lang = format!("tile.{}.name={}", identifier, display_name.unwrap_or(&short));
+    let lang = format!(
+        "tile.{}.name={}",
+        identifier,
+        match display_name {
+            Some(d) => d,
+            None if !m.block_props.display_name.is_empty() => &m.block_props.display_name,
+            None => &short,
+        }
+    );
     let voxel_shape = json::obj(vec![
         (
             "minecraft:collision_box",
@@ -1735,6 +1775,36 @@ mod tests {
         bad2.block_props.render_method = "sparkly".to_string();
         let issues = crate::validate::validate(&bad2);
         assert!(issues.iter().any(|i| i.code == "BBB029"), "{:?}", issues);
+    }
+
+    #[test]
+    fn block_behaviour_components() {
+        let mut m = preset("slab").unwrap();
+        m.block_props.destroy_time = Some(2.5);
+        m.block_props.explosion_resistance = Some(6.0);
+        m.block_props.friction = Some(0.4);
+        m.block_props.map_color = "#00ff00".to_string();
+        m.block_props.flammable = true;
+        m.block_props.flammable_catch = 30.0;
+        m.block_props.flammable_destroy = 10.0;
+        m.block_props.sound = "wood".to_string();
+        m.block_props.display_name = "My Slab".to_string();
+        let (blocks, blockdef, lang, _) = export_snippets(&m, None, None, None, None).unwrap();
+        let c = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
+        assert_eq!(c.get("minecraft:destructible_by_mining").unwrap().get("seconds_to_destroy").and_then(|v| v.as_num()), Some(2.5));
+        assert_eq!(c.get("minecraft:destructible_by_explosion").unwrap().get("explosion_resistance").and_then(|v| v.as_num()), Some(6.0));
+        assert_eq!(c.get("minecraft:friction").and_then(|v| v.as_num()), Some(0.4));
+        assert_eq!(c.get("minecraft:map_color").and_then(|v| v.as_str()), Some("#00ff00"));
+        let fl = c.get("minecraft:flammable").unwrap();
+        assert_eq!(fl.get("catch_chance_modifier").and_then(|v| v.as_num()), Some(30.0));
+        assert_eq!(blocks.get("bbb:slab_block").unwrap().get("sound").and_then(|v| v.as_str()), Some("wood"));
+        assert!(lang.ends_with("=My Slab"), "{}", lang);
+        let mut bad = preset("slab").unwrap();
+        bad.block_props.destroy_time = Some(-1.0);
+        bad.block_props.map_color = "#12".to_string();
+        let issues = crate::validate::validate(&bad);
+        assert!(issues.iter().any(|i| i.code == "BBB030"), "{:?}", issues);
+        assert!(issues.iter().any(|i| i.code == "BBB032"), "{:?}", issues);
     }
 
     fn canonical(v: &Value) -> Value {

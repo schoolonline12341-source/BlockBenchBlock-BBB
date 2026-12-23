@@ -95,6 +95,37 @@ pub fn validate(model: &Model) -> Vec<Issue> {
         }
     }
 
+    {
+        let p = &model.block_props;
+        let bad_num = |v: Option<f64>, label: &str, issues: &mut Vec<Issue>| {
+            if let Some(x) = v {
+                if !x.is_finite() || x < 0.0 {
+                    err("BBB030", format!("{} \"{}\" is invalid (must be a number >= 0)", label, x), "$.block_props".to_string(), issues);
+                }
+            }
+        };
+        bad_num(p.destroy_time, "destroy_time", &mut issues);
+        bad_num(p.explosion_resistance, "explosion_resistance", &mut issues);
+        bad_num(p.friction, "friction", &mut issues);
+        for (v, label) in [(p.flammable_catch, "flammable_catch"), (p.flammable_destroy, "flammable_destroy")] {
+            if v.fract() != 0.0 || !(0.0..=100.0).contains(&v) {
+                err("BBB030", format!("{} \"{}\" is invalid (integer 0..100)", label, v), "$.block_props".to_string(), &mut issues);
+            }
+        }
+        if !p.map_color.is_empty() {
+            let ok = p.map_color.len() == 7
+                && p.map_color.starts_with('#')
+                && p.map_color[1..].chars().all(|c| c.is_ascii_hexdigit());
+            if !ok {
+                err(
+                    "BBB032",
+                    format!("map_color \"{}\" must look like \"#RRGGBB\"", p.map_color),
+                    "$.block_props.map_color".to_string(),
+                    &mut issues,
+                );
+            }
+        }
+    }
     if !["1.12.0", "1.14.0", "1.16.0"].contains(&model.format_version.as_str()) {
         warn(
             "BBB002",
