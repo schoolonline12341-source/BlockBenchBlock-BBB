@@ -568,7 +568,10 @@ pub fn preset(name: &str) -> Option<Model> {
                 }
                 c
             };
-            Some(base("geometry.cross_block", vec![std_bone(vec![plate_x, plate_z])]))
+            let mut m = base("geometry.cross_block", vec![std_bone(vec![plate_x, plate_z])]);
+            // Plant-like crossed plates need alpha-tested cutout, not opaque.
+            m.block_props.render_method = "alpha_test".to_string();
+            Some(m)
         }
         _ => None,
     }
@@ -2114,6 +2117,18 @@ mod tests {
         bad.block_props.recipe_unlock = "sometimes".to_string();
         let issues = crate::validate::validate(&bad);
         assert_eq!(issues.iter().filter(|i| i.code == "BBB033").count(), 4, "{:?}", issues);
+    }
+
+    #[test]
+    fn cross_preset_alpha_test_and_no_bbb014() {
+        let m = preset("cross").unwrap();
+        let (_, blockdef, _, _) = export_snippets(&m, None, None, None, None).unwrap();
+        let comps = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
+        let star = comps.get("minecraft:material_instances").unwrap().get("*").unwrap();
+        assert_eq!(star.get("render_method").and_then(|v| v.as_str()), Some("alpha_test"));
+        let issues = crate::validate::validate(&m);
+        assert!(!issues.iter().any(|i| i.code == "BBB014"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.level == "warning"), "{:?}", issues);
     }
 
     #[test]

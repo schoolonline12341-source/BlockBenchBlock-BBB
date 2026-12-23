@@ -288,7 +288,10 @@ pub fn validate(model: &Model) -> Vec<Issue> {
             for face in 0..6 {
                 match resolve_face_uv(cube, face) {
                     None => {
-                        if cube.per_face {
+                        // Omitted up/down faces are the standard open-ended
+                        // plate construction (e.g. cross preset) — silent.
+                        // Omitted side faces still warn BBB014.
+                        if cube.per_face && !matches!(FACES[face], "up" | "down") {
                             warn(
                                 "BBB014",
                                 format!("cube \"{}\" omits face \"{}\"; it will not be drawn", cube.name, FACES[face]),

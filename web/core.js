@@ -226,6 +226,9 @@ export const PRESETS = {
     });
     return makeModel({
       identifier: 'geometry.cross_block',
+      // Plant-like crossed plates need alpha-tested cutout, not opaque
+      // (BBB_RECHECK item 5).
+      block_props: { render_method: 'alpha_test' },
       bones: [makeBone({ cubes: [
         plate('plate_x', [-0.5, 0, -8], [1, 16, 16]),
         plate('plate_z', [-8, 0, -0.5], [16, 16, 1]),
@@ -581,7 +584,10 @@ export function validateModel(model) {
       for (const face of FACES) {
         const r = resolveFaceUv(cube, face);
         if (!r) {
-          if (cube.uv_mode === 'per-face') warn('BBB014', `cube "${cube.name}" omits face "${face}"; it will not be drawn`, `${cp}.uv.${face}`);
+          // Omitted up/down faces are the standard open-ended plate
+          // construction (e.g. the cross preset's thin plates) — silent.
+          // Omitted side faces still warn BBB014: usually a mapping slip.
+          if (cube.uv_mode === 'per-face' && face !== 'up' && face !== 'down') warn('BBB014', `cube "${cube.name}" omits face "${face}"; it will not be drawn`, `${cp}.uv.${face}`);
           continue;
         }
         if (r.rotation && ((r.rotation % 90) + 90) % 90 !== 0) {

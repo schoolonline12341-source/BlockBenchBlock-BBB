@@ -81,6 +81,19 @@ ok('export -> import round-trips the crate preset', () => {
   assert.ok(handle, 'rotated handle cube survives round-trip');
 });
 
+ok('cross preset: alpha_test render method, no BBB014 for omitted top/bottom', () => {
+  const m = PRESETS.cross();
+  const comps = exportSnippets(m).block_definition['minecraft:block'].components;
+  assert.equal(comps['minecraft:material_instances']['*'].render_method, 'alpha_test');
+  const issues = validateModel(m);
+  assert.deepEqual(issues.filter((i) => i.code === 'BBB014'), [], JSON.stringify(issues));
+  assert.deepEqual(issues.filter((i) => i.level === 'warning'), [], JSON.stringify(issues));
+  // ...but an omitted SIDE face in per-face mode still warns BBB014.
+  const side = PRESETS.cross();
+  delete side.bones[0].cubes[0].faces.north;
+  assert.ok(validateModel(side).some((i) => i.code === 'BBB014'));
+});
+
 ok('export uses format 1.12.0 and minecraft:geometry wrapper', () => {
   const geo = exportGeometry(PRESETS.full());
   assert.equal(geo.format_version, '1.12.0');
