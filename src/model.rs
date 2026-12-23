@@ -1511,6 +1511,12 @@ pub fn build_addon_packs(
     texture_png: Option<&[u8]>,
     version: [u32; 3],
 ) -> Result<AddonPacks, String> {
+    // A supplied texture must really be a PNG: previously any file's bytes
+    // (e.g. a JSON mistakenly passed to --texture-png) were packed verbatim
+    // and the command exited 0.
+    if let Some(bytes) = texture_png {
+        crate::png::decode(bytes).map_err(|e| format!("invalid texture PNG: {}", e))?;
+    }
     let (blocks_entry, block_def, lang, _voxel) = export_snippets(m, texture, sound, display_name, namespace)?;
     let short = short_name(&m.identifier);
     let ns = resolve_namespace(m, namespace)?;
@@ -1961,6 +1967,20 @@ mod tests {
     fn deterministic_uuid_matches_js() {
         assert_eq!(deterministic_uuid("bbb:slab_block:bp:header"), "cf7fb7f7-f66c-4727-9284-92df372205cb");
         assert_ne!(deterministic_uuid("bbb:slab_block:rp:header"), deterministic_uuid("bbb:slab_block:bp:header"));
+    }
+
+    #[test]
+    fn pack_rejects_non_png_texture() {
+        let m = preset("slab").unwrap();
+        // A JSON file mistakenly passed as --texture-png must fail, not pack.
+        let bogus = br#"{"format_version":"1.12.0"}"#;
+        let err = build_addon_packs(&m, None, None, None, None, Some(bogus), [0, 0, 1]).unwrap_err();
+        assert!(err.contains("invalid texture PNG"), "{}", err);
+        assert!(build_addon(&m, None, None, None, None, Some(bogus), [0, 0, 1]).is_err());
+        // A real PNG (the generated placeholder) packs fine.
+        let good = placeholder_png();
+        assert!(build_addon_packs(&m, None, None, None, None, Some(&good), [0, 0, 1]).is_ok());
+        assert!(build_addon(&m, None, None, None, None, Some(&good), [0, 0, 1]).is_ok());
     }
 
     #[test]

@@ -551,6 +551,15 @@ ok('editable collision/selection boxes: multi-box export, 1.21.130 bump, BBB034'
   assert.ok(validateModel(many).some((i) => i.code === 'BBB034' && /at most 16/.test(i.message)));
 });
 
+ok('pack rejects a non-PNG texture instead of embedding it verbatim', () => {
+  const bogus = new TextEncoder().encode('{"format_version":"1.12.0"}');
+  assert.throws(() => buildAddonPacks(PRESETS.slab(), { texturePng: bogus }), /invalid texture PNG/);
+  assert.throws(() => buildAddon(PRESETS.slab(), { texturePng: bogus }), /invalid texture PNG/);
+  // No texturePng at all still packs (placeholder generated), as before.
+  const packs = buildAddonPacks(PRESETS.slab());
+  assert.ok(packs.rp.some(([n]) => n === 'textures/blocks/slab_block.png'));
+});
+
 ok('on load, menus and drop hint are hidden ([hidden] beats display rules)', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const css = readFileSync(join(root, 'web', 'style.css'), 'utf8');

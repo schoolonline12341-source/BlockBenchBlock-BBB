@@ -1259,6 +1259,13 @@ function packManifest({ name, description, headerUuid, moduleUuid, moduleType, v
 /// Returns {identifier, short, namespace, version,
 ///          bpName, rpName, bp: [[path, bytes]...], rp: [[path, bytes]...]}
 export function buildAddonPacks(model, opts = {}) {
+  // A supplied texture must really be a PNG (mirrors the Rust check):
+  // the CLI previously packed any file's bytes verbatim as the texture.
+  if (opts.texturePng) {
+    const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const ok = opts.texturePng.length >= 8 && sig.every((b, i) => opts.texturePng[i] === b);
+    if (!ok) throw new Error('invalid texture PNG: bad PNG signature');
+  }
   const snippets = exportSnippets(model, {
     namespace: opts.namespace, texture: opts.texture, sound: opts.sound, displayName: opts.displayName,
     textureMap: opts.textureMap,
