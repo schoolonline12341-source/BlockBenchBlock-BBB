@@ -5,6 +5,7 @@ import {
   exportSnippets, importGeometry, collectFaces, computeBounds, modelSummary,
   projectPoint, resolveFaceUv, defaultFaceUvSize, renderPixels, FACE_TINTS, shadeForFace,
   buildAddon, makeProject, importProject, normalizeModel, cubePoint, effectiveOrigin, effectiveSize,
+  blockBox, cubeBounds,
 } from './core.js';
 
 // ------------------------------------------------------------- token/API ---
@@ -872,6 +873,80 @@ function renderBlockProps() {
   wrap.appendChild(checkRow('Flammable', p.flammable, (v) => { p.flammable = v; changed(); }));
   wrap.appendChild(numRow('Flammable catch', p.flammable_catch ?? 50, (v) => { p.flammable_catch = v; validateSoon(); }));
   wrap.appendChild(numRow('Flammable destroy', p.flammable_destroy ?? 0, (v) => { p.flammable_destroy = v; validateSoon(); }));
+  const boxChanged = () => { validateSoon(); draw(); };
+  const cloneBox = (b) => ({ origin: [...b.origin], size: [...b.size] });
+  const normVec = (v) => [0, 1, 2].map((i) => (Number.isFinite(v?.[i]) ? v[i] : 0));
+  const autoBox = blockBox(m);
+  p.collision_boxes = (Array.isArray(p.collision_boxes) ? p.collision_boxes : []).map((b) => ({
+    origin: normVec(b?.origin), size: normVec(b?.size),
+  }));
+  p.selection_box = p.selection_box
+    ? { origin: normVec(p.selection_box.origin), size: normVec(p.selection_box.size) }
+    : null;
+  const boxActionRow = (build) => {
+    const row = document.createElement('div');
+    row.className = 'prop-row box-action-row';
+    build(row);
+    return row;
+  };
+  const boxButton = (label, onclick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.onclick = onclick;
+    return b;
+  };
+  wrap.appendChild(checkRow('Custom collision boxes', p.collision_boxes.length > 0, (v) => {
+    p.collision_boxes = v ? [{ origin: [...autoBox.origin], size: [...autoBox.size] }] : [];
+    renderBlockProps(); boxChanged();
+  }));
+  p.collision_boxes.forEach((box, i) => {
+    wrap.appendChild(vecRow(`Collision box ${i + 1} origin`, box.origin, boxChanged));
+    wrap.appendChild(vecRow(`Collision box ${i + 1} size`, box.size, boxChanged));
+    wrap.appendChild(boxActionRow((row) => {
+      row.appendChild(boxButton(`Remove collision box ${i + 1}`, () => {
+        p.collision_boxes.splice(i, 1);
+        renderBlockProps(); boxChanged();
+      }));
+    }));
+  });
+  if (p.collision_boxes.length) {
+    wrap.appendChild(boxActionRow((row) => {
+      const add = boxButton(`Add collision box (${p.collision_boxes.length}/16)`, () => {
+        p.collision_boxes.push(cloneBox(p.collision_boxes[p.collision_boxes.length - 1] || autoBox));
+        renderBlockProps(); boxChanged();
+      });
+      add.disabled = p.collision_boxes.length >= 16;
+      row.appendChild(add);
+      row.appendChild(boxButton('Use cubes as collision boxes', () => {
+        const boxes = [];
+        for (const bone of m.bones || []) {
+          for (const cube of bone.cubes || []) {
+            if (cube.visible === false) continue;
+            const b = cubeBounds(m, bone, cube);
+            const lo = [-8, 0, -8], hi = [8, 24, 8];
+            const origin = b.min.map((v, j) => Math.max(lo[j], Math.min(hi[j], v)));
+            const hiClamped = b.max.map((v, j) => Math.max(origin[j], Math.min(hi[j], v)));
+            const size = hiClamped.map((v, j) => v - origin[j]);
+            if (size.every((v) => v > 0)) boxes.push({ origin, size });
+          }
+        }
+        if (boxes.length) {
+          p.collision_boxes = boxes.slice(0, 16);
+          renderBlockProps();
+        }
+        boxChanged();
+      }));
+    }));
+  }
+  wrap.appendChild(checkRow('Custom selection box', !!p.selection_box, (v) => {
+    p.selection_box = v ? { origin: [...autoBox.origin], size: [...autoBox.size] } : null;
+    renderBlockProps(); boxChanged();
+  }));
+  if (p.selection_box) {
+    wrap.appendChild(vecRow('Selection box origin', p.selection_box.origin, boxChanged));
+    wrap.appendChild(vecRow('Selection box size', p.selection_box.size, boxChanged));
+  }
   const recipe = (p.recipe = p.recipe || { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full' });
   wrap.appendChild(checkRow('Rotate when placed', p.placement_rotation, (v) => { p.placement_rotation = v; changed(); }));
   wrap.appendChild(checkRow('Crafting recipe', recipe.enabled, (v) => { recipe.enabled = v; changed(); }));

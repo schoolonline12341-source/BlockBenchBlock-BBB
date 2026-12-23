@@ -95,6 +95,13 @@ pub struct Bone {
 
 #[derive(Clone, Debug, PartialEq)]
 
+/// An editable Bedrock `{origin, size}` collision/selection box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorBox {
+    pub origin: Vec3,
+    pub size: Vec3,
+}
+
 /// Block-behaviour properties written into the exported block definition
 /// (menu category, material instances, mining/light components, recipe).
 /// Editor/project-level state: not part of the .geo.json geometry file.
@@ -118,6 +125,8 @@ pub struct BlockProps {
     pub flammable_destroy: f64,
     pub sound: String,
     pub placement_rotation: bool,
+    pub collision_boxes: Vec<EditorBox>,
+    pub selection_box: Option<EditorBox>,
     pub recipe_enabled: bool,
     pub recipe_ingredient: String,
     pub recipe_count: f64,
@@ -145,6 +154,8 @@ impl Default for BlockProps {
             flammable_destroy: 0.0,
             sound: "stone".to_string(),
             placement_rotation: false,
+            collision_boxes: Vec::new(),
+            selection_box: None,
             recipe_enabled: false,
             recipe_ingredient: "minecraft:stone".to_string(),
             recipe_count: 1.0,
@@ -649,6 +660,23 @@ pub fn from_editor_value(v: &Value) -> Model {
         p.flammable_destroy = get_num(bp.get("flammable_destroy").unwrap_or(&Value::Null), 0.0);
         p.sound = get_str(bp.get("sound"), "stone");
         p.placement_rotation = bp.get("placement_rotation").and_then(|x| x.as_bool()).unwrap_or(false);
+        if let Some(boxes) = bp.get("collision_boxes").and_then(|x| x.as_arr()) {
+            p.collision_boxes = boxes
+                .iter()
+                .map(|b| EditorBox {
+                    origin: get_vec3(b.get("origin"), [0.0, 0.0, 0.0]),
+                    size: get_vec3(b.get("size"), [0.0, 0.0, 0.0]),
+                })
+                .collect();
+        }
+        if let Some(sb) = bp.get("selection_box") {
+            if !sb.is_null() {
+                p.selection_box = Some(EditorBox {
+                    origin: get_vec3(sb.get("origin"), [0.0, 0.0, 0.0]),
+                    size: get_vec3(sb.get("size"), [0.0, 0.0, 0.0]),
+                });
+            }
+        }
         if let Some(r) = bp.get("recipe") {
             p.recipe_enabled = r.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false);
             p.recipe_ingredient = get_str(r.get("ingredient"), "minecraft:stone");
@@ -795,6 +823,12 @@ pub fn to_editor_value(m: &Model) -> Value {
 /// Serialize BlockProps for the editor JSON shape (mirrors the JS model).
 pub fn block_props_to_editor_value(p: &BlockProps) -> Value {
     let opt = |v: Option<f64>| v.map(Value::Num).unwrap_or(Value::Null);
+    let box_value = |b: &EditorBox| {
+        json::obj(vec![
+            ("origin", json::num_vec(b.origin)),
+            ("size", json::num_vec(b.size)),
+        ])
+    };
     json::obj(vec![
         ("category", Value::Str(p.category.clone())),
         ("group", Value::Str(p.group.clone())),
@@ -814,6 +848,14 @@ pub fn block_props_to_editor_value(p: &BlockProps) -> Value {
         ("flammable_destroy", Value::Num(p.flammable_destroy)),
         ("sound", Value::Str(p.sound.clone())),
         ("placement_rotation", Value::Bool(p.placement_rotation)),
+        (
+            "collision_boxes",
+            Value::Arr(p.collision_boxes.iter().map(box_value).collect()),
+        ),
+        (
+            "selection_box",
+            p.selection_box.as_ref().map(box_value).unwrap_or(Value::Null),
+        ),
         (
             "recipe",
             json::obj(vec![
@@ -1203,6 +1245,42 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
         }
     }
     let (box_origin, box_size) = block_box(m);
+    let auto_box = EditorBox {
+        origin: box_origin,
+        size: box_size,
+    };
+    let collision_boxes = if m.block_props.collision_boxes.is_empty() {
+        vec![auto_box.clone()]
+    } else {
+        m.block_props.collision_boxes.clone()
+    };
+    let selection_box = m
+        .block_props
+        .selection_box
+        .clone()
+        .unwrap_or_else(|| auto_box.clone());
+    let box_value = |b: &EditorBox| {
+        json::obj(vec![
+            ("origin", json::num_vec(b.origin)),
+            ("size", json::num_vec(b.size)),
+        ])
+    };
+    let collision_value = if collision_boxes.len() == 1 {
+        box_value(&collision_boxes[0])
+    } else {
+        Value::Arr(collision_boxes.iter().map(box_value).collect())
+    };
+    let selection_value = box_value(&selection_box);
+    // MS 1.21.130 update notes: collision_box arrays and Y>16 need format
+    // 1.21.130 (Upcoming Creator Features on that version; released
+    // without both requirements from 1.26.0).
+    let needs_collision_format130 = collision_boxes.len() > 1
+        || collision_boxes.iter().any(|b| b.origin[1] + b.size[1] > 16.0);
+    let block_format_version = if needs_collision_format130 {
+        "1.21.130"
+    } else {
+        "1.21.50"
+    };
     let mut component_pairs: Vec<(String, Value)> = vec![
         (
             "minecraft:geometry".to_string(),
@@ -1211,17 +1289,11 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
         ("minecraft:material_instances".to_string(), material_instances_value(m, &tex)),
         (
             "minecraft:collision_box".to_string(),
-            json::obj(vec![
-                ("origin", json::num_vec(box_origin)),
-                ("size", json::num_vec(box_size)),
-            ]),
+            collision_value.clone(),
         ),
         (
             "minecraft:selection_box".to_string(),
-            json::obj(vec![
-                ("origin", json::num_vec(box_origin)),
-                ("size", json::num_vec(box_size)),
-            ]),
+            selection_value.clone(),
         ),
     ];
     {
@@ -1291,7 +1363,7 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
         block_pairs.push(("permutations", Value::Arr(permutations)));
     }
     let block_def = json::obj(vec![
-        ("format_version", Value::Str("1.21.50".to_string())),
+        ("format_version", Value::Str(block_format_version.to_string())),
         ("minecraft:block", json::obj(block_pairs)),
     ]);
     let lang = format!(
@@ -1304,20 +1376,8 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
         }
     );
     let voxel_shape = json::obj(vec![
-        (
-            "minecraft:collision_box",
-            json::obj(vec![
-                ("origin", json::num_vec(box_origin)),
-                ("size", json::num_vec(box_size)),
-            ]),
-        ),
-        (
-            "minecraft:selection_box",
-            json::obj(vec![
-                ("origin", json::num_vec(box_origin)),
-                ("size", json::num_vec(box_size)),
-            ]),
-        ),
+        ("minecraft:collision_box", collision_value),
+        ("minecraft:selection_box", selection_value),
     ]);
     Ok((blocks_entry, block_def, lang, voxel_shape))
 }
@@ -1365,6 +1425,7 @@ fn pack_manifest(
     module_uuid: &str,
     module_type: &str,
     version: [u32; 3],
+    min_engine_version: [u32; 3],
     dependency: Option<(&str, [u32; 3])>,
 ) -> Value {
     let mut pairs: Vec<(String, Value)> = vec![
@@ -1376,7 +1437,7 @@ fn pack_manifest(
                 ("description", Value::Str(description.to_string())),
                 ("uuid", Value::Str(header_uuid.to_string())),
                 ("version", version_value(version)),
-                ("min_engine_version", version_value([1, 21, 50])),
+                ("min_engine_version", version_value(min_engine_version)),
             ]),
         ),
         (
@@ -1454,6 +1515,11 @@ pub fn build_addon_packs(
     let rp_header = uuid("rp:header");
     let rp_module = uuid("rp:module");
     let json_bytes = |v: &Value| (json::stringify(v, true) + "\n").into_bytes();
+    let min_engine_version = if block_def.get("format_version").and_then(|v| v.as_str()) == Some("1.21.130") {
+        [1, 21, 130]
+    } else {
+        [1, 21, 50]
+    };
 
     let bp_manifest = pack_manifest(
         &format!("{} (Behavior Pack)", display),
@@ -1462,6 +1528,7 @@ pub fn build_addon_packs(
         &bp_module,
         "data",
         version,
+        min_engine_version,
         Some((&rp_header, version)),
     );
     let rp_manifest = pack_manifest(
@@ -1471,6 +1538,7 @@ pub fn build_addon_packs(
         &rp_module,
         "resources",
         version,
+        min_engine_version,
         None,
     );
 
@@ -2046,14 +2114,94 @@ mod tests {
         m.namespace = "demo".to_string();
         m.block_props.destroy_time = Some(3.0);
         m.block_props.category = "nature".to_string();
+        m.block_props.collision_boxes = vec![EditorBox {
+            origin: [-8.0, 0.0, -8.0],
+            size: [16.0, 8.0, 16.0],
+        }];
+        m.block_props.selection_box = Some(EditorBox {
+            origin: [-8.0, 0.0, -8.0],
+            size: [16.0, 4.0, 16.0],
+        });
         let proj = make_project(&m, Some("data:image/png;base64,AAAA"), 7.0);
         let (m2, tex, pack_version) = import_project(&proj).unwrap();
         assert_eq!(m2.namespace, "demo");
         assert_eq!(m2.block_props.destroy_time, Some(3.0));
         assert_eq!(m2.block_props.category, "nature");
+        assert_eq!(m2.block_props.collision_boxes.len(), 1);
+        assert_eq!(m2.block_props.collision_boxes[0].size, [16.0, 8.0, 16.0]);
+        assert_eq!(m2.block_props.selection_box.as_ref().unwrap().size, [16.0, 4.0, 16.0]);
         assert_eq!(tex.as_deref(), Some("data:image/png;base64,AAAA"));
         assert_eq!(pack_version, 7.0);
         assert!(import_project(&json::obj(vec![])).is_err());
+    }
+
+    #[test]
+    fn editable_collision_selection_boxes_and_bbb034() {
+        let base = preset("stairs").unwrap();
+        let (_, blockdef, _, voxel) = export_snippets(&base, None, None, None, None).unwrap();
+        assert_eq!(blockdef.get("format_version").and_then(|v| v.as_str()), Some("1.21.50"));
+        let comps0 = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
+        assert_eq!(comps0.get("minecraft:collision_box").unwrap().get("size").unwrap().as_arr().unwrap()[1].as_num(), Some(16.0));
+        assert!(voxel.get("minecraft:collision_box").unwrap().get("origin").is_some());
+
+        let mut m = preset("stairs").unwrap();
+        m.block_props.collision_boxes = vec![
+            EditorBox { origin: [-8.0, 0.0, -8.0], size: [16.0, 8.0, 16.0] },
+            EditorBox { origin: [-8.0, 8.0, -8.0], size: [16.0, 8.0, 8.0] },
+        ];
+        m.block_props.selection_box = Some(EditorBox {
+            origin: [-8.0, 0.0, -8.0],
+            size: [16.0, 16.0, 16.0],
+        });
+        let (_, blockdef, _, voxel) = export_snippets(&m, None, None, None, None).unwrap();
+        assert_eq!(blockdef.get("format_version").and_then(|v| v.as_str()), Some("1.21.130"));
+        let comps = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
+        let collision = comps.get("minecraft:collision_box").unwrap().as_arr().unwrap();
+        assert_eq!(collision.len(), 2);
+        assert_eq!(collision[1].get("size").unwrap().as_arr().unwrap()[2].as_num(), Some(8.0));
+        assert_eq!(comps.get("minecraft:selection_box").unwrap().get("size").unwrap().as_arr().unwrap()[1].as_num(), Some(16.0));
+        assert_eq!(voxel.get("minecraft:collision_box").unwrap().as_arr().unwrap().len(), 2);
+
+        let packs = build_addon_packs(&m, None, None, None, None, None, [0, 0, 1]).unwrap();
+        let bp_man = json::parse(std::str::from_utf8(entry(&packs.bp, "manifest.json")).unwrap()).unwrap();
+        let rp_man = json::parse(std::str::from_utf8(entry(&packs.rp, "manifest.json")).unwrap()).unwrap();
+        let bp_min = bp_man.get("header").unwrap().get("min_engine_version").unwrap().as_arr().unwrap();
+        let rp_min = rp_man.get("header").unwrap().get("min_engine_version").unwrap().as_arr().unwrap();
+        assert_eq!(bp_min.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [1.0, 21.0, 130.0]);
+        assert_eq!(rp_min.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [1.0, 21.0, 130.0]);
+        let packed_def = json::parse(std::str::from_utf8(entry(&packs.bp, "blocks/stairs_block.json")).unwrap()).unwrap();
+        assert_eq!(packed_def.get("format_version").and_then(|v| v.as_str()), Some("1.21.130"));
+
+        let mut tall = preset("full").unwrap();
+        tall.block_props.collision_boxes = vec![EditorBox {
+            origin: [-8.0, 0.0, -8.0],
+            size: [16.0, 20.0, 16.0],
+        }];
+        let (_, blockdef2, _, _) = export_snippets(&tall, None, None, None, None).unwrap();
+        assert_eq!(blockdef2.get("format_version").and_then(|v| v.as_str()), Some("1.21.130"));
+
+        let mut bad_sel = preset("full").unwrap();
+        bad_sel.block_props.selection_box = Some(EditorBox {
+            origin: [-8.0, 0.0, -8.0],
+            size: [16.0, 17.0, 16.0],
+        });
+        let issues = crate::validate::validate(&bad_sel);
+        assert!(issues.iter().any(|i| i.code == "BBB034" && i.level == "error"), "{:?}", issues);
+
+        let mut bad_col = preset("full").unwrap();
+        bad_col.block_props.collision_boxes = vec![
+            EditorBox { origin: [-9.0, 0.0, -8.0], size: [16.0, 16.0, 16.0] },
+            EditorBox { origin: [-8.0, 0.0, -8.0], size: [16.0, -1.0, 16.0] },
+        ];
+        let issues = crate::validate::validate(&bad_col);
+        assert_eq!(issues.iter().filter(|i| i.code == "BBB034").count(), 2, "{:?}", issues);
+
+        let mut many = preset("full").unwrap();
+        many.block_props.collision_boxes = (0..17)
+            .map(|_| EditorBox { origin: [-8.0, 0.0, -8.0], size: [16.0, 16.0, 16.0] })
+            .collect();
+        let issues = crate::validate::validate(&many);
+        assert!(issues.iter().any(|i| i.code == "BBB034" && i.message.contains("at most 16")), "{:?}", issues);
     }
 
     fn canonical(v: &Value) -> Value {

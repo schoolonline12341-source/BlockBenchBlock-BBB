@@ -456,6 +456,8 @@ ok('project round-trip preserves namespace/block props/texture/pack version', ()
   m.namespace = 'demo';
   m.block_props.destroy_time = 3;
   m.block_props.category = 'nature';
+  m.block_props.collision_boxes = [{ origin: [-8, 0, -8], size: [16, 8, 16] }];
+  m.block_props.selection_box = { origin: [-8, 0, -8], size: [16, 4, 16] };
   const proj = makeProject(m, { textureDataUrl: 'data:image/png;base64,AAAA', packVersion: 7 });
   assert.equal(proj.app, 'bbb-project');
   assert.equal(proj.version, 1);
@@ -463,12 +465,59 @@ ok('project round-trip preserves namespace/block props/texture/pack version', ()
   assert.equal(back.model.namespace, 'demo');
   assert.equal(back.model.block_props.destroy_time, 3);
   assert.equal(back.model.block_props.category, 'nature');
+  assert.deepEqual(back.model.block_props.collision_boxes, [{ origin: [-8, 0, -8], size: [16, 8, 16] }]);
+  assert.deepEqual(back.model.block_props.selection_box, { origin: [-8, 0, -8], size: [16, 4, 16] });
   assert.equal(back.textureDataUrl, 'data:image/png;base64,AAAA');
   assert.equal(back.packVersion, 7);
   assert.throws(() => importProject({ minecraft_geometry: [] }), /not a BlockBenchBlock project/);
   const bare = normalizeModel({ bones: [] });
   assert.equal(bare.namespace, 'bbb');
   assert.equal(bare.block_props.category, 'construction');
+});
+
+ok('editable collision/selection boxes: multi-box export, 1.21.130 bump, BBB034', () => {
+  const def = exportSnippets(PRESETS.stairs());
+  assert.equal(def.block_definition.format_version, '1.21.50');
+  assert.equal(def.block_definition['minecraft:block'].components['minecraft:collision_box'].size[1], 16);
+
+  const m = PRESETS.stairs();
+  m.block_props.collision_boxes = [
+    { origin: [-8, 0, -8], size: [16, 8, 16] },
+    { origin: [-8, 8, -8], size: [16, 8, 8] },
+  ];
+  m.block_props.selection_box = { origin: [-8, 0, -8], size: [16, 16, 16] };
+  const s = exportSnippets(m);
+  const comps = s.block_definition['minecraft:block'].components;
+  assert.equal(s.block_definition.format_version, '1.21.130');
+  assert.deepEqual(comps['minecraft:collision_box'], m.block_props.collision_boxes);
+  assert.deepEqual(comps['minecraft:selection_box'], m.block_props.selection_box);
+  assert.deepEqual(s.voxel_shape['minecraft:collision_box'], m.block_props.collision_boxes);
+  const packs = buildAddonPacks(m);
+  const bpMan = JSON.parse(dec(packs.bp.find(([n]) => n === 'manifest.json')[1]));
+  const rpMan = JSON.parse(dec(packs.rp.find(([n]) => n === 'manifest.json')[1]));
+  assert.deepEqual(bpMan.header.min_engine_version, [1, 21, 130]);
+  assert.deepEqual(rpMan.header.min_engine_version, [1, 21, 130]);
+  const packedDef = JSON.parse(dec(packs.bp.find(([n]) => n === 'blocks/stairs_block.json')[1]));
+  assert.equal(packedDef.format_version, '1.21.130');
+
+  const tall = PRESETS.full();
+  tall.block_props.collision_boxes = [{ origin: [-8, 0, -8], size: [16, 20, 16] }];
+  const tallS = exportSnippets(tall);
+  assert.equal(tallS.block_definition.format_version, '1.21.130');
+  assert.equal(tallS.block_definition['minecraft:block'].components['minecraft:collision_box'].size[1], 20);
+
+  const badSel = PRESETS.full();
+  badSel.block_props.selection_box = { origin: [-8, 0, -8], size: [16, 17, 16] };
+  assert.ok(validateModel(badSel).some((i) => i.code === 'BBB034' && i.level === 'error'));
+  const badCol = PRESETS.full();
+  badCol.block_props.collision_boxes = [
+    { origin: [-9, 0, -8], size: [16, 16, 16] },
+    { origin: [-8, 0, -8], size: [16, -1, 16] },
+  ];
+  assert.equal(validateModel(badCol).filter((i) => i.code === 'BBB034').length, 2);
+  const many = PRESETS.full();
+  many.block_props.collision_boxes = Array.from({ length: 17 }, () => ({ origin: [-8, 0, -8], size: [16, 16, 16] }));
+  assert.ok(validateModel(many).some((i) => i.code === 'BBB034' && /at most 16/.test(i.message)));
 });
 
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {

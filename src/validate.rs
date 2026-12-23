@@ -1,7 +1,7 @@
 //! Model validation with stable issue codes (mirrors `validateModel` in
 //! web/core.js). Errors block export in the UI/CLI; warnings are advisory.
 
-use crate::model::{compute_bounds, resolve_face_uv, Model, FACES};
+use crate::model::{compute_bounds, resolve_face_uv, EditorBox, Model, FACES};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Issue {
@@ -32,6 +32,24 @@ fn valid_identifier(id: &str) -> bool {
         && rest
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.' || c == '-')
+}
+
+fn editor_box_problem(b: &EditorBox, label: &str, min: [f64; 3], max: [f64; 3]) -> Option<String> {
+    for i in 0..3 {
+        if !b.origin[i].is_finite() || !b.size[i].is_finite() {
+            return Some(format!("{} must have finite origin[3] and size[3] arrays", label));
+        }
+        if b.origin[i] < min[i] || b.origin[i] > max[i] {
+            return Some(format!("{} origin[{}]={} is outside [{}..{}]", label, i, b.origin[i], min[i], max[i]));
+        }
+        if b.size[i] < 0.0 {
+            return Some(format!("{} size[{}]={} must not be negative", label, i, b.size[i]));
+        }
+        if b.origin[i] + b.size[i] > max[i] {
+            return Some(format!("{} origin[{}]+size[{}]={} exceeds {}", label, i, i, b.origin[i] + b.size[i], max[i]));
+        }
+    }
+    None
 }
 
 pub fn validate(model: &Model) -> Vec<Issue> {
@@ -164,6 +182,32 @@ pub fn validate(model: &Model) -> Vec<Issue> {
                 "BBB033",
                 format!("recipe shape \"{}\" is invalid (full, slab, pillar, ring)", r.recipe_shape),
                 "$.block_props.recipe.shape".to_string(),
+                &mut issues,
+            );
+        }
+    }
+    if let Some(sb) = &model.block_props.selection_box {
+        if let Some(msg) = editor_box_problem(sb, "selection_box", [-8.0, 0.0, -8.0], [8.0, 16.0, 8.0]) {
+            err("BBB034", msg, "$.block_props.selection_box".to_string(), &mut issues);
+        }
+    }
+    if model.block_props.collision_boxes.len() > 16 {
+        err(
+            "BBB034",
+            format!(
+                "collision_boxes has {} boxes; export at most 16 collision boxes",
+                model.block_props.collision_boxes.len()
+            ),
+            "$.block_props.collision_boxes".to_string(),
+            &mut issues,
+        );
+    }
+    for (i, b) in model.block_props.collision_boxes.iter().enumerate() {
+        if let Some(msg) = editor_box_problem(b, &format!("collision_boxes[{}]", i), [-8.0, 0.0, -8.0], [8.0, 24.0, 8.0]) {
+            err(
+                "BBB034",
+                msg,
+                format!("$.block_props.collision_boxes[{}]", i),
                 &mut issues,
             );
         }

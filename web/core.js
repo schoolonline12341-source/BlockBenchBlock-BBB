@@ -81,7 +81,7 @@ export function makeBone(over = {}) {
 }
 
 export function defaultBlockProps(over = {}) {
-  return {
+  const props = {
     category: 'construction', // menu_category category; 'none' hides from inventory
     group: '', // menu_category group (lang key); '' = standalone
     hidden_in_commands: false,
@@ -100,10 +100,25 @@ export function defaultBlockProps(over = {}) {
     flammable_destroy: 0,
     sound: 'stone', // blocks.json sound group
     placement_rotation: false,
+    collision_boxes: [], // [] = auto single box from model bounds; entries are {origin,size}
+    selection_box: null, // null = auto single box from model bounds; otherwise {origin,size}
     recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full' },
     ...over,
     recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', ...(over.recipe || {}) },
   };
+  props.collision_boxes = Array.isArray(over.collision_boxes)
+    ? over.collision_boxes.map((b) => ({
+      origin: Array.isArray(b?.origin) ? [...b.origin] : [],
+      size: Array.isArray(b?.size) ? [...b.size] : [],
+    }))
+    : [];
+  props.selection_box = over.selection_box
+    ? {
+      origin: Array.isArray(over.selection_box.origin) ? [...over.selection_box.origin] : [],
+      size: Array.isArray(over.selection_box.size) ? [...over.selection_box.size] : [],
+    }
+    : null;
+  return props;
 }
 
 export function makeModel(over = {}) {
@@ -475,6 +490,45 @@ export function validateModel(model) {
       }
       if (!(r.shape in RECIPE_SHAPES)) {
         err('BBB033', `recipe shape "${r.shape}" is invalid (${Object.keys(RECIPE_SHAPES).join(', ')})`, '$.block_props.recipe.shape');
+      }
+    }
+  }
+  {
+    const p = model.block_props || {};
+    const finiteVec3 = (v) => Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number' && Number.isFinite(x));
+    const checkBox = (box, label, min, max, path) => {
+      if (!box || !finiteVec3(box.origin) || !finiteVec3(box.size)) {
+        err('BBB034', `${label} must have finite origin[3] and size[3] arrays`, path);
+        return;
+      }
+      for (let i = 0; i < 3; i++) {
+        if (box.origin[i] < min[i] || box.origin[i] > max[i]) {
+          err('BBB034', `${label} origin[${i}]=${box.origin[i]} is outside [${min[i]}..${max[i]}]`, path);
+          return;
+        }
+        if (box.size[i] < 0) {
+          err('BBB034', `${label} size[${i}]=${box.size[i]} must not be negative`, path);
+          return;
+        }
+        if (box.origin[i] + box.size[i] > max[i]) {
+          err('BBB034', `${label} origin[${i}]+size[${i}]=${box.origin[i] + box.size[i]} exceeds ${max[i]}`, path);
+          return;
+        }
+      }
+    };
+    if (p.selection_box != null) {
+      checkBox(p.selection_box, 'selection_box', [-8, 0, -8], [8, 16, 8], '$.block_props.selection_box');
+    }
+    if (p.collision_boxes != null) {
+      if (!Array.isArray(p.collision_boxes)) {
+        err('BBB034', 'collision_boxes must be an array of {origin,size} boxes', '$.block_props.collision_boxes');
+      } else {
+        if (p.collision_boxes.length > 16) {
+          err('BBB034', `collision_boxes has ${p.collision_boxes.length} boxes; export at most 16 collision boxes`, '$.block_props.collision_boxes');
+        }
+        p.collision_boxes.forEach((b, i) => {
+          checkBox(b, `collision_boxes[${i}]`, [-8, 0, -8], [8, 24, 8], `$.block_props.collision_boxes[${i}]`);
+        });
       }
     }
   }
@@ -865,6 +919,21 @@ export function exportSnippets(model, opts = {}) {
     }
   }
   const box = blockBox(model);
+  const cloneBox = (b) => ({
+    origin: Array.isArray(b?.origin) ? [...b.origin] : [],
+    size: Array.isArray(b?.size) ? [...b.size] : [],
+  });
+  const collisionBoxes = Array.isArray(props.collision_boxes) && props.collision_boxes.length
+    ? props.collision_boxes.map(cloneBox)
+    : [cloneBox(box)];
+  const selectionBox = props.selection_box ? cloneBox(props.selection_box) : cloneBox(box);
+  const collisionValue = collisionBoxes.length === 1 ? collisionBoxes[0] : collisionBoxes;
+  // MS 1.21.130 update notes: collision_box arrays and Y>16 need format
+  // 1.21.130 (the Upcoming Creator Features experiment on that version;
+  // released without both requirements from 1.26.0).
+  const needsCollisionFormat130 = collisionBoxes.length > 1
+    || collisionBoxes.some((b) => (b.origin[1] || 0) + (b.size[1] || 0) > 16);
+  const blockFormatVersion = needsCollisionFormat130 ? '1.21.130' : '1.21.50';
   const materialEntry = (tex) => {
     const entry = {
       texture: tex,
@@ -885,8 +954,8 @@ export function exportSnippets(model, opts = {}) {
   const components = {
     'minecraft:geometry': { identifier: model.identifier },
     'minecraft:material_instances': materialInstances,
-    'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
-    'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
+    'minecraft:collision_box': collisionValue,
+    'minecraft:selection_box': selectionBox,
   };
   if (props.destroy_time != null) {
     components['minecraft:destructible_by_mining'] = { seconds_to_destroy: props.destroy_time };
@@ -920,8 +989,8 @@ export function exportSnippets(model, opts = {}) {
     }));
   }
   const voxel_shape = {
-    'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
-    'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
+    'minecraft:collision_box': collisionBoxes.length === 1 ? cloneBox(collisionBoxes[0]) : collisionBoxes.map(cloneBox),
+    'minecraft:selection_box': cloneBox(selectionBox),
   };
   return {
     namespace,
@@ -930,7 +999,7 @@ export function exportSnippets(model, opts = {}) {
       [identifier]: { textures: textureName, sound },
     },
     block_definition: {
-      'format_version': '1.21.50',
+      'format_version': blockFormatVersion,
       'minecraft:block': blockObj,
     },
     lang_entry: `tile.${identifier}.name=${(opts.displayName || props.display_name || short)}`,
@@ -1137,12 +1206,12 @@ function normalizePackVersion(v) {
   return [0, 0, Number.isFinite(n) && n > 0 ? n : 1];
 }
 
-function packManifest({ name, description, headerUuid, moduleUuid, moduleType, version, dependency }) {
+function packManifest({ name, description, headerUuid, moduleUuid, moduleType, version, dependency, minEngineVersion = [1, 21, 50] }) {
   const manifest = {
     format_version: 2,
     header: {
       name, description, uuid: headerUuid,
-      version: [...version], min_engine_version: [1, 21, 50],
+      version: [...version], min_engine_version: [...minEngineVersion],
     },
     modules: [{ type: moduleType, uuid: moduleUuid, version: [...version] }],
   };
@@ -1163,6 +1232,7 @@ export function buildAddonPacks(model, opts = {}) {
   const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
   const textureName = opts.texture || short;
   const version = normalizePackVersion(opts.packVersion);
+  const minEngineVersion = snippets.block_definition.format_version === '1.21.130' ? [1, 21, 130] : [1, 21, 50];
   const display = opts.displayName || model.block_props?.display_name || short;
   const uuid = (kind) => deterministicUuid(`${snippets.identifier}:${kind}`);
   const bpHeader = uuid('bp:header'), bpModule = uuid('bp:module');
@@ -1173,13 +1243,13 @@ export function buildAddonPacks(model, opts = {}) {
   const bpManifest = packManifest({
     name: `${display} (Behavior Pack)`,
     description: `${display} block behavior pack (generated by BlockBenchBlock)`,
-    headerUuid: bpHeader, moduleUuid: bpModule, moduleType: 'data', version,
+    headerUuid: bpHeader, moduleUuid: bpModule, moduleType: 'data', version, minEngineVersion,
     dependency: { uuid: rpHeader, version },
   });
   const rpManifest = packManifest({
     name: `${display} (Resource Pack)`,
     description: `${display} block resource pack (generated by BlockBenchBlock)`,
-    headerUuid: rpHeader, moduleUuid: rpModule, moduleType: 'resources', version,
+    headerUuid: rpHeader, moduleUuid: rpModule, moduleType: 'resources', version, minEngineVersion,
     dependency: null,
   });
 
