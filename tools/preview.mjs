@@ -15,7 +15,7 @@ import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PRESETS, validateModel, exportGeometry, exportSnippets, importGeometry, renderPixels, modelSummary, presetNames } from '../web/core.js';
+import { PRESETS, validateModel, exportGeometry, exportSnippets, importGeometry, renderPixels, modelSummary, presetNames, buildAddon } from '../web/core.js';
 import { encodePng } from './png.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -121,6 +121,15 @@ async function handleApi(req, res, path) {
       return sendJson(res, 200, { geometry: geo, ...exportSnippets(model, payload) });
     }
     if (path === '/api/normalize') return sendJson(res, 200, { model: importGeometry(exportGeometry(model)) });
+    if (path === '/api/addon') {
+      const pngBytes = payload.texture_png_b64 ? new Uint8Array(Buffer.from(payload.texture_png_b64, 'base64')) : undefined;
+      const bytes = buildAddon(model, {
+        namespace: payload.namespace, texture: payload.texture, sound: payload.sound,
+        displayName: payload.displayName, texturePng: pngBytes, packVersion: payload.pack_version,
+      });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length });
+      return res.end(Buffer.from(bytes));
+    }
     if (path === '/api/render') {
       const texture = decodeTexture(payload.texture);
       const img = renderPixels(model, texture, {

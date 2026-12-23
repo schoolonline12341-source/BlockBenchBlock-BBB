@@ -4,6 +4,7 @@ import {
   FACES, PRESETS, presetNames, makeCube, makeBone, validateModel, exportGeometry,
   exportSnippets, importGeometry, collectFaces, computeBounds, modelSummary,
   projectPoint, resolveFaceUv, defaultFaceUvSize, renderPixels, FACE_TINTS, shadeForFace,
+  buildAddon,
 } from './core.js';
 
 // ------------------------------------------------------------- token/API ---
@@ -27,6 +28,7 @@ const state = {
   showGrid: true, wireframe: false, useTexture: true,
   textureImg: null, textureRgba: null,
   activeFace: 'north',
+  packVersion: 1, // raised after every .mcaddon download so updates replace
 };
 
 const $ = (s) => document.querySelector(s);
@@ -895,6 +897,19 @@ async function doExport(kind) {
     } else if (kind === 'lang') {
       download('en_US.lang', exportSnippets(model).lang_entry + '\n', 'text/plain');
       toast('Exported .lang entry');
+    } else if (kind === 'addon') {
+      let pngBytes = null;
+      if (state.textureImg) {
+        const c = document.createElement('canvas');
+        c.width = state.textureImg.naturalWidth; c.height = state.textureImg.naturalHeight;
+        c.getContext('2d').drawImage(state.textureImg, 0, 0);
+        const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+        if (blob) pngBytes = new Uint8Array(await blob.arrayBuffer());
+      }
+      const bytes = buildAddon(model, { texturePng: pngBytes || undefined, packVersion: state.packVersion || 1 });
+      state.packVersion = (state.packVersion || 1) + 1;
+      download(`${shortName()}.mcaddon`, new Blob([bytes], { type: 'application/octet-stream' }));
+      toast(`Exported ${shortName()}.mcaddon — double-click to import both packs`);
     } else if (kind === 'copy') {
       await navigator.clipboard.writeText(JSON.stringify(exportGeometry(model), null, 2));
       toast('Geometry JSON copied to clipboard');

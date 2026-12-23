@@ -11,6 +11,7 @@ mod png;
 mod render;
 mod server;
 mod validate;
+mod zip;
 
 use json::Value;
 use std::path::Path;
@@ -27,8 +28,10 @@ COMMANDS:
       Validate a geometry/editor model. Exit 1 on errors.
   info <path.geo.json> [--json]
       Print bones/cubes/faces/bounds summary.
-  export <path.geo.json> [--out DIR] [--format-version 1.12.0]
+  export <path.geo.json> [--out DIR] [--format-version 1.12.0] [--namespace NS]
       Write <name>.geo.json, <name>.blocks.json, <name>.block.json, en_US.lang, <name>.voxel.json.
+  pack <path.geo.json> [--out DIR] [--texture-png tex.png] [--namespace NS] [--pack-version N]
+      Write a complete <name>.mcaddon (behavior + resource packs) ready to import.
   render <path.geo.json> [--texture tex.png] [--out preview.png]
          [--size 512] [--yaw 45] [--pitch 35.264]
       Render a textured isometric PNG preview (pure-Rust rasterizer).
@@ -117,6 +120,7 @@ fn run(args: &[String]) -> i32 {
         "validate" => cmd_validate(&args[1..]),
         "info" => cmd_info(&args[1..]),
         "export" => cmd_export(&args[1..]),
+        "pack" => cmd_pack(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "serve" => match server::serve(flag(&args[1..], "--bind").unwrap_or("127.0.0.1:8080")) {
             Ok(()) => 0,
@@ -391,6 +395,74 @@ fn load_ppm(bytes: &[u8]) -> Result<png::Image, String> {
         return Err(format!("unsupported PPM magic \"{}\"", magic));
     }
     Ok(png::Image { width: w, height: h, data })
+}
+
+fn cmd_pack(args: &[String]) -> i32 {
+    let path = match positional(args, &["--out", "--namespace", "--texture", "--texture-png", "--pack-version", "--sound", "--display-name"]) {
+        Some(p) => p.to_string(),
+        None => {
+            eprintln!("usage: bbb pack <path.geo.json> [--out DIR] [--texture-png PATH] [--namespace NS] [--pack-version N]");
+            return 2;
+        }
+    };
+    let m = match load_model(&path) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("bbb pack: {}", e);
+            return 2;
+        }
+    };
+    let issues = validate::validate(&m);
+    if validate::has_errors(&issues) {
+        for i in issues.iter().filter(|i| i.level == "error") {
+            eprintln!("ERROR {} [{}] {}", i.code, i.path, i.message);
+        }
+        eprintln!("bbb pack: refusing to pack a model with errors");
+        return 1;
+    }
+    let texture_png: Option<Vec<u8>> = match flag(args, "--texture-png") {
+        Some(p) => match std::fs::read(p) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                eprintln!("bbb pack: cannot read texture {}: {}", p, e);
+                return 2;
+            }
+        },
+        None => None,
+    };
+    let version_n: u32 = flag(args, "--pack-version").and_then(|v| v.parse().ok()).unwrap_or(1);
+    let addon = model::build_addon(
+        &m,
+        flag(args, "--texture"),
+        flag(args, "--sound"),
+        flag(args, "--display-name"),
+        flag(args, "--namespace"),
+        texture_png.as_deref(),
+        [0, 0, version_n],
+    );
+    let bytes = match addon {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("bbb pack: {}", e);
+            return 2;
+        }
+    };
+    let out_dir = flag(args, "--out").unwrap_or(".");
+    if let Err(e) = std::fs::create_dir_all(out_dir) {
+        eprintln!("bbb pack: cannot create {}: {}", out_dir, e);
+        return 2;
+    }
+    let out_path = Path::new(out_dir).join(format!("{}.mcaddon", model::short_name(&m.identifier)));
+    match std::fs::write(&out_path, &bytes) {
+        Ok(()) => {
+            println!("{}", out_path.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("bbb pack: cannot write {}: {}", out_path.display(), e);
+            2
+        }
+    }
 }
 
 fn cmd_render(args: &[String]) -> i32 {

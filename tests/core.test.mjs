@@ -8,7 +8,29 @@ import {
   PRESETS, validateModel, exportGeometry, importGeometry, computeBounds,
   boxUvRects, resolveFaceUv, renderPixels, FACES, makeModel, makeBone, makeCube,
   autoVisibleBounds, blockBox, exportSnippets,
+  crc32, zipStore, deterministicUuid, buildAddonPacks, buildAddon,
 } from '../web/core.js';
+
+// Minimal stored-ZIP reader for tests (local headers only).
+function unzipStored(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = [];
+  let p = 0;
+  while (p < bytes.length) {
+    const sig = dv.getUint32(p, true);
+    if (sig !== 0x04034b50) break; // central directory / EOCD reached
+    assert.equal(dv.getUint16(p + 8, true), 0, 'stored method');
+    const size = dv.getUint32(p + 18, true);
+    const nlen = dv.getUint16(p + 26, true), elen = dv.getUint16(p + 28, true);
+    const name = new TextDecoder().decode(bytes.subarray(p + 30, p + 30 + nlen));
+    const data = bytes.subarray(p + 30 + nlen + elen, p + 30 + nlen + elen + size);
+    assert.equal(crc32(data), dv.getUint32(p + 14, true), `crc of ${name}`);
+    out.push([name, data]);
+    p += 30 + nlen + elen + size;
+  }
+  return out;
+}
+const dec = (b) => new TextDecoder().decode(b);
 
 let passed = 0;
 function ok(name, fn) {
@@ -265,6 +287,48 @@ ok('menu_category: default construction; none hides; group/hidden emitted', () =
   const bad = PRESETS.slab();
   bad.block_props.category = 'bogus';
   assert.ok(validateModel(bad).some((i) => i.code === 'BBB027' && i.level === 'error'));
+});
+
+ok('crc32 known vector + deterministicUuid stable and formatted', () => {
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  const u = deterministicUuid('bbb:slab_block:bp:header');
+  assert.equal(u, 'cf7fb7f7-f66c-4727-9284-92df372205cb');
+  assert.equal(deterministicUuid('bbb:slab_block:bp:header'), u);
+  assert.match(u, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notEqual(deterministicUuid('bbb:slab_block:rp:header'), u);
+});
+
+ok('buildAddon packs a complete BP+RP .mcaddon', () => {
+  const packs = buildAddonPacks(PRESETS.slab());
+  assert.deepEqual(packs.bp.map((e) => e[0]), ['manifest.json', 'blocks/slab_block.json']);
+  assert.deepEqual(packs.rp.map((e) => e[0]), [
+    'manifest.json', 'blocks.json', 'models/blocks/slab_block.geo.json',
+    'textures/blocks/slab_block.png', 'textures/terrain_texture.json', 'texts/en_US.lang',
+  ]);
+  const bpMan = JSON.parse(dec(packs.bp[0][1]));
+  const rpMan = JSON.parse(dec(packs.rp[0][1]));
+  assert.equal(bpMan.format_version, 2);
+  assert.equal(bpMan.modules[0].type, 'data');
+  assert.equal(rpMan.modules[0].type, 'resources');
+  assert.deepEqual(bpMan.header.version, [0, 0, 1]);
+  assert.equal(bpMan.dependencies[0].uuid, rpMan.header.uuid);
+  assert.deepEqual(bpMan.dependencies[0].version, rpMan.header.version);
+  const uuids = [bpMan.header.uuid, bpMan.modules[0].uuid, rpMan.header.uuid, rpMan.modules[0].uuid];
+  assert.equal(new Set(uuids).size, 4, uuids.join(','));
+  const terrain = JSON.parse(dec(packs.rp.find((e) => e[0] === 'textures/terrain_texture.json')[1]));
+  assert.equal(terrain.texture_name, 'atlas.terrain');
+  assert.equal(terrain.texture_data.slab_block.textures, 'textures/blocks/slab_block');
+  const blocks = JSON.parse(dec(packs.rp.find((e) => e[0] === 'blocks.json')[1]));
+  assert.equal(blocks['bbb:slab_block'].sound, 'stone');
+  const png = packs.rp.find((e) => e[0] === 'textures/blocks/slab_block.png')[1];
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(new DataView(png.buffer, png.byteOffset).getUint32(16, false), 16);
+  // full .mcaddon = zip of the two .mcpack files
+  const outer = unzipStored(buildAddon(PRESETS.slab()));
+  assert.deepEqual(outer.map((e) => e[0]), ['slab_block_bp.mcpack', 'slab_block_rp.mcpack']);
+  const innerBp = unzipStored(outer[0][1]);
+  assert.deepEqual(innerBp.map((e) => e[0]), packs.bp.map((e) => e[0]));
+  assert.throws(() => buildAddon(PRESETS.slab(), { namespace: 'minecraft' }), /minecraft/);
 });
 
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {

@@ -777,6 +777,254 @@ export function exportSnippets(model, opts = {}) {
   };
 }
 
+// ------------------------------------------------------------- add-on packing --
+// Complete .mcaddon assembly: a stored-ZIP writer (zero dependencies, like
+// the Rust side), a stored-Deflate PNG encoder for placeholder textures,
+// deterministic pack UUIDs (stable across re-exports), and the BP/RP file
+// layout (manifest.json at every pack root; BP depends on the RP header).
+
+let CRC_TABLE = null;
+export function crc32(bytes) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      CRC_TABLE[n] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function adler32(bytes) {
+  let a = 1, b = 0;
+  for (let i = 0; i < bytes.length; i++) { a = (a + bytes[i]) % 65521; b = (b + a) % 65521; }
+  return ((b << 16) | a) >>> 0;
+}
+
+function deflateStored(data) {
+  const blocks = Math.max(1, Math.ceil(data.length / 65535));
+  const out = new Uint8Array(2 + data.length + blocks * 5 + 4);
+  const dv = new DataView(out.buffer);
+  out[0] = 0x78; out[1] = 0x01; // zlib header, stored blocks
+  let p = 2;
+  for (let i = 0; i < blocks; i++) {
+    const chunk = data.subarray(i * 65535, (i + 1) * 65535);
+    const last = i === blocks - 1;
+    out[p] = last ? 1 : 0;
+    dv.setUint16(p + 1, chunk.length, true);
+    dv.setUint16(p + 3, (~chunk.length) & 0xffff, true);
+    out.set(chunk, p + 5);
+    p += 5 + chunk.length;
+  }
+  dv.setUint32(p, adler32(data), false);
+  return out;
+}
+
+function pngChunk(tag, data) {
+  const out = new Uint8Array(12 + data.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length, false);
+  for (let i = 0; i < 4; i++) out[4 + i] = tag.charCodeAt(i);
+  out.set(data, 8);
+  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+  return out;
+}
+
+/// Minimal PNG encoder (8-bit RGBA, stored Deflate) — browser-safe, no deps.
+export function encodePngStored(width, height, rgba) {
+  const raw = new Uint8Array((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (width * 4 + 1)] = 0; // filter: none
+    raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), y * (width * 4 + 1) + 1);
+  }
+  const ihdr = new Uint8Array(13);
+  const dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, width, false); dv.setUint32(4, height, false);
+  ihdr[8] = 8; ihdr[9] = 6; // 8-bit, colour type RGBA
+  const parts = [
+    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateStored(raw)),
+    pngChunk('IEND', new Uint8Array(0)),
+  ];
+  const out = new Uint8Array(parts.reduce((a, c) => a + c.length, 0));
+  let p = 0;
+  for (const part of parts) { out.set(part, p); p += part.length; }
+  return out;
+}
+
+/// 16x16 grey checker placeholder used when no texture PNG is supplied.
+export function placeholderPng() {
+  const data = new Uint8Array(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const v = (Math.floor(x / 4) + Math.floor(y / 4)) % 2 === 0 ? 200 : 120;
+    const i = (y * 16 + x) * 4;
+    data[i] = v; data[i + 1] = v; data[i + 2] = v; data[i + 3] = 255;
+  }
+  return encodePngStored(16, 16, data);
+}
+
+/// Stored-method ZIP archive with a fixed 1980-01-01 timestamp, so builds
+/// are byte-for-byte reproducible. Entries: [[name, Uint8Array], ...].
+export function zipStore(entries) {
+  const enc = new TextEncoder();
+  const parts = [], central = [];
+  let offset = 0;
+  const dosDate = 0x21; // 1980-01-01
+  for (const [name, data] of entries) {
+    const nameBytes = enc.encode(name);
+    const crc = crc32(data);
+    const local = new Uint8Array(30);
+    const dv = new DataView(local.buffer);
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true); dv.setUint16(6, 0x0800, true); dv.setUint16(8, 0, true);
+    dv.setUint16(10, 0, true); dv.setUint16(12, dosDate, true);
+    dv.setUint32(14, crc, true); dv.setUint32(18, data.length, true); dv.setUint32(22, data.length, true);
+    dv.setUint16(26, nameBytes.length, true); dv.setUint16(28, 0, true);
+    parts.push(local, nameBytes, data);
+    const cen = new Uint8Array(46);
+    const cd = new DataView(cen.buffer);
+    cd.setUint32(0, 0x02014b50, true);
+    cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true);
+    cd.setUint16(10, 0, true); cd.setUint16(12, 0, true); cd.setUint16(14, dosDate, true);
+    cd.setUint32(16, crc, true); cd.setUint32(20, data.length, true); cd.setUint32(24, data.length, true);
+    cd.setUint16(28, nameBytes.length, true);
+    cd.setUint32(42, offset, true);
+    central.push(cen, nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const centralSize = central.reduce((a, c) => a + c.length, 0);
+  const end = new Uint8Array(22);
+  const ed = new DataView(end.buffer);
+  ed.setUint32(0, 0x06054b50, true);
+  ed.setUint16(8, entries.length, true); ed.setUint16(10, entries.length, true);
+  ed.setUint32(12, centralSize, true); ed.setUint32(16, offset, true);
+  const out = new Uint8Array(offset + centralSize + 22);
+  let p = 0;
+  for (const part of [...parts, ...central, end]) { out.set(part, p); p += part.length; }
+  return out;
+}
+
+/// Deterministic UUIDv4-shaped string from a seed (stable across exports,
+/// unlike random UUIDs — re-importing an update then replaces the pack).
+/// FNV-1a 64 over the seed, expanded with xorshift64* (mirrored in Rust).
+export function deterministicUuid(seed) {
+  const MASK = 0xffffffffffffffffn;
+  let h = 14695981039346656037n;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= BigInt(seed.charCodeAt(i) & 255);
+    h = (h * 1099511628211n) & MASK;
+  }
+  let state = h;
+  const next = () => {
+    state ^= state >> 12n;
+    state ^= (state << 25n) & MASK;
+    state ^= state >> 27n;
+    return (state * 2685821657736338717n) & MASK;
+  };
+  const bytes = new Uint8Array(16);
+  const a = next(), b = next();
+  for (let i = 0; i < 8; i++) bytes[i] = Number((a >> BigInt(56 - 8 * i)) & 255n);
+  for (let i = 0; i < 8; i++) bytes[8 + i] = Number((b >> BigInt(56 - 8 * i)) & 255n);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function normalizePackVersion(v) {
+  if (Array.isArray(v) && v.length === 3) return v.map((n) => Math.max(0, Math.floor(Number(n) || 0)));
+  const n = Math.floor(Number(v));
+  return [0, 0, Number.isFinite(n) && n > 0 ? n : 1];
+}
+
+function packManifest({ name, description, headerUuid, moduleUuid, moduleType, version, dependency }) {
+  const manifest = {
+    format_version: 2,
+    header: {
+      name, description, uuid: headerUuid,
+      version: [...version], min_engine_version: [1, 21, 50],
+    },
+    modules: [{ type: moduleType, uuid: moduleUuid, version: [...version] }],
+  };
+  if (dependency) manifest.dependencies = [{ uuid: dependency.uuid, version: [...dependency.version] }];
+  return manifest;
+}
+
+/// Build the two inner packs for a block add-on.
+/// opts: {namespace, texture, sound, displayName, texturePng (Uint8Array),
+///        packVersion ([x,y,z] or int), packName}
+/// Returns {identifier, short, namespace, version,
+///          bpName, rpName, bp: [[path, bytes]...], rp: [[path, bytes]...]}
+export function buildAddonPacks(model, opts = {}) {
+  const snippets = exportSnippets(model, {
+    namespace: opts.namespace, texture: opts.texture, sound: opts.sound, displayName: opts.displayName,
+  });
+  const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
+  const textureName = opts.texture || short;
+  const version = normalizePackVersion(opts.packVersion);
+  const display = opts.displayName || model.block_props?.display_name || short;
+  const uuid = (kind) => deterministicUuid(`${snippets.identifier}:${kind}`);
+  const bpHeader = uuid('bp:header'), bpModule = uuid('bp:module');
+  const rpHeader = uuid('rp:header'), rpModule = uuid('rp:module');
+  const enc = new TextEncoder();
+  const jsonBytes = (v) => enc.encode(JSON.stringify(v, null, 2) + '\n');
+
+  const bpManifest = packManifest({
+    name: `${display} (Behavior Pack)`,
+    description: `${display} block behavior pack (generated by BlockBenchBlock)`,
+    headerUuid: bpHeader, moduleUuid: bpModule, moduleType: 'data', version,
+    dependency: { uuid: rpHeader, version },
+  });
+  const rpManifest = packManifest({
+    name: `${display} (Resource Pack)`,
+    description: `${display} block resource pack (generated by BlockBenchBlock)`,
+    headerUuid: rpHeader, moduleUuid: rpModule, moduleType: 'resources', version,
+    dependency: null,
+  });
+
+  const bp = [
+    ['manifest.json', jsonBytes(bpManifest)],
+    [`blocks/${short}.json`, jsonBytes(snippets.block_definition)],
+  ];
+  if (snippets.recipe) bp.push([`recipes/${short}.json`, jsonBytes(snippets.recipe)]);
+
+  const terrainTexture = {
+    resource_pack_name: opts.packName || 'BlockBenchBlock',
+    texture_name: 'atlas.terrain',
+    padding: 8,
+    num_mip_levels: 4,
+    texture_data: {
+      [textureName]: { textures: `textures/blocks/${textureName}` },
+    },
+  };
+  const rp = [
+    ['manifest.json', jsonBytes(rpManifest)],
+    ['blocks.json', jsonBytes({ format_version: '1.19.30', ...snippets.blocks_json_entry })],
+    [`models/blocks/${short}.geo.json`, jsonBytes(exportGeometry(model))],
+    [`textures/blocks/${textureName}.png`, opts.texturePng || placeholderPng()],
+    ['textures/terrain_texture.json', jsonBytes(terrainTexture)],
+    ['texts/en_US.lang', enc.encode(snippets.lang_entry + '\n')],
+  ];
+
+  return {
+    identifier: snippets.identifier, short, namespace: snippets.namespace, version,
+    bpName: `${short}_bp.mcpack`, rpName: `${short}_rp.mcpack`, bp, rp,
+  };
+}
+
+/// Assemble the full .mcaddon (ZIP of the BP and RP .mcpack files).
+export function buildAddon(model, opts = {}) {
+  const packs = buildAddonPacks(model, opts);
+  return zipStore([
+    [packs.bpName, zipStore(packs.bp)],
+    [packs.rpName, zipStore(packs.rp)],
+  ]);
+}
+
 // ------------------------------------------------------------- rendering ---
 
 // Orbit projection shared by canvas UI, Node tests and the Rust rasterizer.

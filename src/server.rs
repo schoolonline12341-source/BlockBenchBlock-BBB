@@ -265,7 +265,7 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                 ]),
             );
         }
-        "/api/validate" | "/api/export" | "/api/normalize" | "/api/render" => {
+        "/api/validate" | "/api/export" | "/api/normalize" | "/api/render" | "/api/addon" => {
             if req.method != "POST" {
                 return respond_error(stream, 405, "method not allowed");
             }
@@ -325,6 +325,24 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                             200,
                             &json::obj(vec![("model", model::to_editor_value(&norm))]),
                         ),
+                        Err(e) => respond_error(stream, 400, &e),
+                    }
+                }
+                "/api/addon" => {
+                    let tex = payload.get("texture").and_then(|v| v.as_str());
+                    let sound = payload.get("sound").and_then(|v| v.as_str());
+                    let display = payload.get("displayName").and_then(|v| v.as_str());
+                    let ns = payload.get("namespace").and_then(|v| v.as_str());
+                    let version_n = payload.get("pack_version").and_then(|v| v.as_num()).map(|n| n as u32).unwrap_or(1);
+                    let texture_png: Option<Vec<u8>> = match payload.get("texture_png_b64").and_then(|v| v.as_str()) {
+                        Some(b64) => match crate::base64::decode(b64) {
+                            Ok(b) => Some(b),
+                            Err(e) => return respond_error(stream, 400, &e),
+                        },
+                        None => None,
+                    };
+                    match model::build_addon(&model_v, tex, sound, display, ns, texture_png.as_deref(), [0, 0, version_n]) {
+                        Ok(bytes) => respond(stream, 200, "application/octet-stream", &bytes),
                         Err(e) => respond_error(stream, 400, &e),
                     }
                 }
