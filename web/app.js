@@ -42,6 +42,7 @@ try {
     state.model = p.model;
     state.packVersion = p.packVersion || 1;
     state._autosaveRestored = true;
+    state._autosaveTexture = p.textureDataUrl || null;
   }
 } catch { /* no usable autosave; start from the default preset */ }
 const canvas = $('#gl');
@@ -177,13 +178,24 @@ function updateUndoRedoButtons() {
 }
 
 let autosaveTimer = null;
+let autosaveDegraded = false;
 function saveAutosaveNow() {
+  const packVersion = state.packVersion || 1;
+  // Include the painted texture: without it, a reload after autosave
+  // silently lost every paint stroke (deep test).
+  const textureDataUrl = currentTextureDataUrl();
   try {
-    // Include the painted texture: without it, a reload after autosave
-    // silently lost every paint stroke (deep test item 2).
-    const opts = { packVersion: state.packVersion || 1, textureDataUrl: currentTextureDataUrl() };
-    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(makeProject(state.model, opts)));
-  } catch { /* quota/unavailable: autosave is best-effort */ }
+    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(makeProject(state.model, { packVersion, textureDataUrl })));
+    autosaveDegraded = false;
+    return;
+  } catch { /* quota exceeded: retry without the (large) texture */ }
+  try {
+    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(makeProject(state.model, { packVersion, textureDataUrl: null })));
+    if (textureDataUrl && !autosaveDegraded) {
+      autosaveDegraded = true;
+      toast('Autosave storage is full — saved the model without its texture. Export a project file to keep the texture.', true);
+    }
+  } catch { /* storage unavailable/full even for the model alone */ }
 }
 function scheduleAutosave() {
   clearTimeout(autosaveTimer);
@@ -2008,4 +2020,11 @@ initServerStatus();
 draw();
 updateUndoRedoButtons();
 if (state._autosaveRestored) toast('Restored your autosaved project — choose a New preset to start fresh.');
-bindBundledTexture();
+if (state._autosaveTexture) {
+  // Restore the autosaved (possibly painted) texture instead of
+  // clobbering it with the bundled showcase texture.
+  loadTextureFromUrl(state._autosaveTexture, 'autosaved texture', false)
+    .catch(() => bindBundledTexture());
+} else {
+  bindBundledTexture();
+}
