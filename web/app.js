@@ -1585,15 +1585,20 @@ window.addEventListener('resize', draw);
 async function initServerStatus() {
   const el = $('#server-status');
   const foot = $('#bottom-server');
+  const footApi = $('#footer-api');
   try {
     const h = await api('/api/health');
     el.textContent = `● server (${h.service})`;
     el.className = 'server-status ok';
     foot.textContent = `server: ${location.origin} · ${h.service} v${h.version}`;
+    // Footer must show the port this page was actually served from, not
+    // the 127.0.0.1:8080 default (BBB_RECHECK item 7).
+    if (footApi) footApi.textContent = location.host || location.origin;
   } catch {
     el.textContent = '● server offline (local editing)';
     el.className = 'server-status bad';
     foot.textContent = 'server: offline — UI still works locally';
+    if (footApi) footApi.textContent = 'offline';
   }
 }
 
