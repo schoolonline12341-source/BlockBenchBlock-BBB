@@ -551,6 +551,19 @@ ok('editable collision/selection boxes: multi-box export, 1.21.130 bump, BBB034'
   assert.ok(validateModel(many).some((i) => i.code === 'BBB034' && /at most 16/.test(i.message)));
 });
 
+ok('on load, menus and drop hint are hidden ([hidden] beats display rules)', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const css = readFileSync(join(root, 'web', 'style.css'), 'utf8');
+  // .dropdown (display:flex) and #drop-hint (display:grid) would otherwise
+  // override the UA [hidden] rule and show on load, blocking buttons.
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important/, 'style.css needs the [hidden] rule');
+  const html = readFileSync(join(root, 'web', 'index.html'), 'utf8');
+  for (const id of ['menu-new', 'menu-export', 'drop-hint']) {
+    const m = html.match(new RegExp(`id="${id}"[^>]*`));
+    assert.ok(m && /\bhidden\b/.test(m[0]), `#${id} must start hidden`);
+  }
+});
+
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const files = readdirSync(join(root, 'examples')).filter((f) => f.endsWith('.geo.json')).sort();

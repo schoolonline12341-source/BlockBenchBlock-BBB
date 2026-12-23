@@ -193,9 +193,9 @@ function drawTexturedTri(img, pts, uvs) {
   const dp = { x1: p1.x - p0.x, y1: p1.y - p0.y, x2: p2.x - p0.x, y2: p2.y - p0.y };
   // screen = M * uv + t ; M = dp * inv(dq)
   const a = (dp.x1 * dq.y2 - dp.x2 * dq.y1) / det;
-  const b = (dp.x2 * dq.y1 - dp.x1 * dq.y2) / det;
+  const b = (dp.x2 * dq.x1 - dp.x1 * dq.x2) / det;
   const c = (dp.y1 * dq.y2 - dp.y2 * dq.y1) / det;
-  const d = (dp.y2 * dq.y1 - dp.y1 * dq.x2) / det;
+  const d = (dp.y2 * dq.x1 - dp.y1 * dq.x2) / det;
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);

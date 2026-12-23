@@ -225,3 +225,4 @@ input[type="color"]#paint-color { width: 34px; height: 26px; padding: 0; border:
   #workspace { grid-template-columns: 1fr; grid-template-rows: 180px 1fr 240px; overflow-y: auto; }
   body { overflow: auto; }
 }
+[hidden] { display: none !important; }
