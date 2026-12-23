@@ -67,21 +67,40 @@ function download(filename, content, type = 'application/json') {
 
 
 // ------------------------------------------------------------------ history --
-// Undo/redo via model snapshots. draw() is called after virtually every
-// mutation (props, drags, structural ops, import), so diffing the model
-// JSON there catches all of them; bursts (typing, dragging) coalesce into
-// one step via a 600ms debounce. Texture changes are not undoable.
+// Undo/redo via state snapshots (model JSON + texture PNG data URL).
+// draw() is called after virtually every mutation (props, drags,
+// structural ops, import), so diffing there catches model changes;
+// texture edits bump textureEpoch at their choke points
+// (refreshTextureImage / setTexture / clearTextureState). Bursts
+// (typing, dragging, paint strokes) coalesce into one step via a
+// 600ms debounce. Texture snapshots ride along as data URLs, so paint
+// strokes, noise and hue-shift plugins are undoable too.
 let undoStack = [];
 let redoStack = [];
-let committedSnapshot = JSON.stringify(state.model);
+let textureEpoch = 0;
+let committedTextureEpoch = 0;
+let committedModelJson = JSON.stringify(state.model);
 let pendingBefore = null;
 let commitTimer = null;
 
 function serializeModel() { return JSON.stringify(state.model); }
 
+function currentTextureDataUrl() {
+  if (!state.textureRgba) return null;
+  try {
+    const c = document.createElement('canvas');
+    c.width = state.textureRgba.width; c.height = state.textureRgba.height;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(state.textureRgba.data), c.width, c.height), 0, 0);
+    return c.toDataURL('image/png');
+  } catch { return null; } // tainted canvas: texture cannot be snapshotted
+}
+
+function serializeState() { return JSON.stringify({ m: state.model, t: currentTextureDataUrl() }); }
+
+let committedSnapshot = serializeState();
+
 function noteMaybeChanged() {
-  const now = serializeModel();
-  if (now === committedSnapshot) return;
+  if (serializeModel() === committedModelJson && textureEpoch === committedTextureEpoch) return;
   if (!pendingBefore) pendingBefore = committedSnapshot;
   updateUndoRedoButtons();
   clearTimeout(commitTimer);
@@ -91,7 +110,7 @@ function noteMaybeChanged() {
 function commitPending() {
   clearTimeout(commitTimer);
   if (!pendingBefore) return;
-  const cur = serializeModel();
+  const cur = serializeState();
   if (cur !== pendingBefore) {
     undoStack.push(pendingBefore);
     if (undoStack.length > 100) undoStack.shift();
@@ -99,18 +118,41 @@ function commitPending() {
     committedSnapshot = cur;
     scheduleAutosave();
   }
+  committedModelJson = serializeModel();
+  committedTextureEpoch = textureEpoch;
   pendingBefore = null;
   updateUndoRedoButtons();
 }
 
 function restoreSnapshot(snap) {
-  state.model = JSON.parse(snap);
+  let parsed = null;
+  try { parsed = JSON.parse(snap); } catch { parsed = null; }
+  const model = parsed && parsed.m ? parsed.m : JSON.parse(snap);
+  const tex = parsed && 't' in parsed ? parsed.t : undefined;
+  state.model = model;
   state.model.namespace = state.model.namespace || 'bbb';
   state.model.block_props = state.model.block_props || {};
   state.selection = null;
   committedSnapshot = snap;
+  committedModelJson = serializeModel();
   pendingBefore = null;
   clearTimeout(commitTimer);
+  if (tex !== undefined) {
+    if (tex) {
+      // Async decode; when it lands, re-baseline so the load itself does
+      // not become a spurious undo step. Edits made during the load keep
+      // their pendingBefore (the snapshot being restored) and still
+      // commit against it.
+      loadTextureFromUrl(tex, 'history', false).then(() => {
+        committedTextureEpoch = textureEpoch;
+        committedSnapshot = serializeState();
+        committedModelJson = serializeModel();
+      }).catch(() => clearTextureState());
+    } else {
+      clearTextureState();
+      committedTextureEpoch = textureEpoch;
+    }
+  }
   renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
   updateUndoRedoButtons();
 }
@@ -118,13 +160,13 @@ function restoreSnapshot(snap) {
 function undo() {
   commitPending();
   if (!undoStack.length) return;
-  redoStack.push(serializeModel());
+  redoStack.push(serializeState());
   restoreSnapshot(undoStack.pop());
 }
 
 function redo() {
   if (!redoStack.length) return;
-  undoStack.push(serializeModel());
+  undoStack.push(serializeState());
   restoreSnapshot(redoStack.pop());
 }
 
@@ -137,7 +179,10 @@ function updateUndoRedoButtons() {
 let autosaveTimer = null;
 function saveAutosaveNow() {
   try {
-    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(makeProject(state.model, { packVersion: state.packVersion || 1 })));
+    // Include the painted texture: without it, a reload after autosave
+    // silently lost every paint stroke (deep test item 2).
+    const opts = { packVersion: state.packVersion || 1, textureDataUrl: currentTextureDataUrl() };
+    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(makeProject(state.model, opts)));
   } catch { /* quota/unavailable: autosave is best-effort */ }
 }
 function scheduleAutosave() {
@@ -762,7 +807,7 @@ function renderModelProps() {
   fvRow.className = 'prop-row';
   fvRow.innerHTML = '<label>Format</label>';
   const fsel = document.createElement('select');
-  fsel.innerHTML = ['1.12.0', '1.14.0', '1.16.0'].map((v) => `<option ${m.format_version === v ? 'selected' : ''}>${v}</option>`).join('');
+  fsel.innerHTML = ['1.12.0', '1.14.0', '1.16.0', '1.26.0', '1.26.70'].map((v) => `<option ${m.format_version === v ? 'selected' : ''}>${v}</option>`).join('');
   fsel.onchange = () => { m.format_version = fsel.value; validateSoon(); };
   fvRow.appendChild(fsel);
   wrap.appendChild(fvRow);
@@ -1023,6 +1068,7 @@ function extractRgba(img) {
 function setTexture(img, sourceLabel) {
   state.textureImg = img;
   state.textureRgba = extractRgba(img);
+  textureEpoch++;
   const preview = $('#texture-img');
   preview.src = img.src;
   preview.hidden = false;
@@ -1038,6 +1084,7 @@ function setTexture(img, sourceLabel) {
 function clearTextureState() {
   state.textureImg = null;
   state.textureRgba = null;
+  textureEpoch++;
   paintingCanvas = null;
   const preview = $('#texture-img');
   if (preview) {
@@ -1130,6 +1177,7 @@ function setPaintTool(tool) {
 function refreshTextureImage() {
   // Regenerate the viewport image from textureRgba (which was edited).
   if (!state.textureRgba) return;
+  textureEpoch++;
   const c = document.createElement('canvas');
   c.width = state.textureRgba.width;
   c.height = state.textureRgba.height;
@@ -1749,15 +1797,7 @@ async function doExport(kind) {
       download(`${shortName()}.mcaddon`, new Blob([bytes], { type: 'application/octet-stream' }));
       toast(`Exported ${shortName()}.mcaddon — double-click to import both packs`);
     } else if (kind === 'project') {
-      const opts = { packVersion: state.packVersion || 1 };
-      if (state.textureRgba) {
-        try {
-          const c = document.createElement('canvas');
-          c.width = state.textureRgba.width; c.height = state.textureRgba.height;
-          c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(state.textureRgba.data), c.width, c.height), 0, 0);
-          opts.textureDataUrl = c.toDataURL('image/png');
-        } catch { /* texture not exportable (tainted); project saves without it */ }
-      }
+      const opts = { packVersion: state.packVersion || 1, textureDataUrl: currentTextureDataUrl() };
       download(`${shortName()}.bbb.json`, JSON.stringify(makeProject(model, opts), null, 2) + '\n');
       toast('Exported project file (model + texture + block properties)');
     } else if (kind === 'recipe') {
@@ -1845,7 +1885,7 @@ async function openProjectObject(json) {
     try { await loadTextureFromUrl(p.textureDataUrl, 'project texture'); }
     catch { toast('Project opened, but its stored texture failed to load', true); }
   } else {
-    state.textureImg = null; state.textureRgba = null;
+    state.textureImg = null; state.textureRgba = null; textureEpoch++;
     const pv = $('#texture-img'); if (pv) pv.hidden = true;
     const tn = $('#texture-none'); if (tn) tn.hidden = false;
   }
@@ -1861,6 +1901,7 @@ async function importFile(file) {
     state.selection = null;
     renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
     toast(`Imported ${state.model.identifier}`);
+    for (const w of state.model.importWarnings || []) toast(`Import warning: ${w}`, true);
   } catch (err) {
     toast(`Import failed: ${err.message}`, true);
   }
@@ -1878,7 +1919,7 @@ $('#btn-texture-default').onclick = async () => {
   catch { toast('Bundled texture not found on this server', true); }
 };
 $('#btn-texture-clear').onclick = () => {
-  state.textureImg = null; state.textureRgba = null;
+  state.textureImg = null; state.textureRgba = null; textureEpoch++;
   $('#texture-img').hidden = true;
   $('#texture-none').hidden = false;
   updateTextureMeta();
