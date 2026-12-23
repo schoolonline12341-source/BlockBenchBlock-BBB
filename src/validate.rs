@@ -73,6 +73,27 @@ pub fn validate(model: &Model) -> Vec<Issue> {
             &mut issues,
         );
     }
+    {
+        let rm = if model.block_props.render_method.is_empty() { "opaque" } else { &model.block_props.render_method };
+        if !crate::model::RENDER_METHODS.contains(&rm) {
+            err(
+                "BBB029",
+                format!("render_method \"{}\" is invalid (opaque, alpha_test, alpha_test_single_sided, blend, double_sided, blend_to_opaque, alpha_test_single_sided_to_opaque)", rm),
+                "$.block_props.render_method".to_string(),
+                &mut issues,
+            );
+        }
+        for name in crate::model::collect_material_instances(model) {
+            if !crate::model::valid_namespace(&name) {
+                err(
+                    "BBB028",
+                    format!("material instance name \"{}\" is invalid (lowercase letters, digits, underscore; starting with a letter)", name),
+                    "$.bones".to_string(),
+                    &mut issues,
+                );
+            }
+        }
+    }
 
     if !["1.12.0", "1.14.0", "1.16.0"].contains(&model.format_version.as_str()) {
         warn(

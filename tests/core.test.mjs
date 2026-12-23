@@ -8,7 +8,7 @@ import {
   PRESETS, validateModel, exportGeometry, importGeometry, computeBounds,
   boxUvRects, resolveFaceUv, renderPixels, FACES, makeModel, makeBone, makeCube,
   autoVisibleBounds, blockBox, exportSnippets,
-  crc32, zipStore, deterministicUuid, buildAddonPacks, buildAddon,
+  crc32, zipStore, deterministicUuid, buildAddonPacks, buildAddon, collectMaterialInstances,
 } from '../web/core.js';
 
 // Minimal stored-ZIP reader for tests (local headers only).
@@ -329,6 +329,37 @@ ok('buildAddon packs a complete BP+RP .mcaddon', () => {
   const innerBp = unzipStored(outer[0][1]);
   assert.deepEqual(innerBp.map((e) => e[0]), packs.bp.map((e) => e[0]));
   assert.throws(() => buildAddon(PRESETS.slab(), { namespace: 'minecraft' }), /minecraft/);
+});
+
+ok('named material instances: per-face textures, shared render method, validators', () => {
+  const m = PRESETS.full();
+  const cube = m.bones[0].cubes[0];
+  cube.faces.north.material_instance = 'glass_side';
+  cube.faces.up.material_instance = 'top_mat';
+  m.block_props.render_method = 'alpha_test';
+  m.block_props.face_dimming = true;
+  assert.deepEqual(collectMaterialInstances(m), ['glass_side', 'top_mat']);
+  const s = exportSnippets(m, { textureMap: { glass_side: 'glass_tex' } });
+  const mi = s.block_definition['minecraft:block'].components['minecraft:material_instances'];
+  assert.deepEqual(Object.keys(mi), ['*', 'glass_side', 'top_mat']);
+  assert.equal(mi['*'].texture, 'full_block');
+  assert.equal(mi.glass_side.texture, 'glass_tex');
+  assert.equal(mi.top_mat.texture, 'top_mat');
+  for (const e of Object.values(mi)) {
+    assert.equal(e.render_method, 'alpha_test');
+    assert.equal(e.ambient_occlusion, 1);
+    assert.equal(e.face_dimming, true);
+  }
+  // terrain atlas registers the extra texture key against the same PNG
+  const packs = buildAddonPacks(m, { textureMap: { glass_side: 'glass_tex' } });
+  const terrain = JSON.parse(dec(packs.rp.find((e) => e[0] === 'textures/terrain_texture.json')[1]));
+  assert.equal(terrain.texture_data.glass_tex.textures, 'textures/blocks/full_block');
+  const badName = PRESETS.full();
+  badName.bones[0].cubes[0].faces.north.material_instance = 'Bad Name';
+  assert.ok(validateModel(badName).some((i) => i.code === 'BBB028'));
+  const badRm = PRESETS.full();
+  badRm.block_props.render_method = 'sparkly';
+  assert.ok(validateModel(badRm).some((i) => i.code === 'BBB029'));
 });
 
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {

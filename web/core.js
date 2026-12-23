@@ -417,6 +417,17 @@ export function validateModel(model) {
   if (!['construction', 'nature', 'equipment', 'items', 'none'].includes(category)) {
     err('BBB027', `block menu category "${category}" is invalid (construction, nature, equipment, items or none)`, '$.block_props.category');
   }
+  {
+    const rm = model.block_props?.render_method ?? 'opaque';
+    if (!RENDER_METHODS.includes(rm)) {
+      err('BBB029', `render_method "${rm}" is invalid (opaque, alpha_test, alpha_test_single_sided, blend, double_sided, blend_to_opaque, alpha_test_single_sided_to_opaque)`, '$.block_props.render_method');
+    }
+    for (const name of collectMaterialInstances(model)) {
+      if (!/^[a-z][a-z0-9_]*$/.test(name)) {
+        err('BBB028', `material instance name "${name}" is invalid (lowercase letters, digits, underscore; starting with a letter)`, '$.bones');
+      }
+    }
+  }
   if (!['1.12.0', '1.14.0', '1.16.0'].includes(model.format_version)) {
     warn('BBB002', `format_version "${model.format_version}" is not a known Bedrock geometry version (1.12.0 recommended for blocks)`, '$.format_version');
   }
@@ -724,6 +735,27 @@ export function blockBox(model) {
   return { origin, size };
 }
 
+/// Render methods allowed by minecraft:material_instances (MS reference).
+/// All instances of a block must share one render method (MS sushi tutorial).
+export const RENDER_METHODS = ['opaque', 'alpha_test', 'alpha_test_single_sided', 'blend', 'double_sided', 'blend_to_opaque', 'alpha_test_single_sided_to_opaque'];
+
+/// Distinct per-face material_instance names used by the model's faces,
+/// in first-seen order (bones -> cubes -> faces).
+export function collectMaterialInstances(model) {
+  const seen = new Set();
+  const out = [];
+  for (const bone of model.bones || []) {
+    for (const cube of bone.cubes || []) {
+      if (!cube.faces) continue;
+      for (const f of FACES) {
+        const name = cube.faces[f]?.material_instance;
+        if (name && !seen.has(name)) { seen.add(name); out.push(name); }
+      }
+    }
+  }
+  return out;
+}
+
 export function exportSnippets(model, opts = {}) {
   const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
   const namespace = opts.namespace || model.namespace || 'bbb';
@@ -748,6 +780,23 @@ export function exportSnippets(model, opts = {}) {
     }
   }
   const box = blockBox(model);
+  const materialEntry = (tex) => {
+    const entry = {
+      texture: tex,
+      render_method: props.render_method || 'opaque',
+      // Numeric form (1/0): MS requires a float for ambient_occlusion
+      // from format 1.26.20 on; it is also accepted at 1.21.50.
+      ambient_occlusion: props.ambient_occlusion === false ? 0 : 1,
+    };
+    if (props.face_dimming) entry.face_dimming = true;
+    return entry;
+  };
+  const materialInstances = { '*': materialEntry(textureName) };
+  for (const name of collectMaterialInstances(model)) {
+    if (name === '*') continue;
+    const texKey = opts.textureMap?.[name] || name;
+    materialInstances[name] = materialEntry(texKey);
+  }
   const voxel_shape = {
     'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
     'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
@@ -764,9 +813,7 @@ export function exportSnippets(model, opts = {}) {
         description,
         components: {
           'minecraft:geometry': { identifier: model.identifier },
-          'minecraft:material_instances': {
-            '*': { texture: textureName, render_method: 'opaque' },
-          },
+          'minecraft:material_instances': materialInstances,
           'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
           'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
         },
@@ -962,6 +1009,7 @@ function packManifest({ name, description, headerUuid, moduleUuid, moduleType, v
 export function buildAddonPacks(model, opts = {}) {
   const snippets = exportSnippets(model, {
     namespace: opts.namespace, texture: opts.texture, sound: opts.sound, displayName: opts.displayName,
+    textureMap: opts.textureMap,
   });
   const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
   const textureName = opts.texture || short;
@@ -992,14 +1040,22 @@ export function buildAddonPacks(model, opts = {}) {
   ];
   if (snippets.recipe) bp.push([`recipes/${short}.json`, jsonBytes(snippets.recipe)]);
 
+  const textureData = {
+    [textureName]: { textures: `textures/blocks/${textureName}` },
+  };
+  {
+    const mi = snippets.block_definition['minecraft:block'].components['minecraft:material_instances'] || {};
+    for (const entry of Object.values(mi)) {
+      const key = entry?.texture;
+      if (key && !(key in textureData)) textureData[key] = { textures: `textures/blocks/${textureName}` };
+    }
+  }
   const terrainTexture = {
     resource_pack_name: opts.packName || 'BlockBenchBlock',
     texture_name: 'atlas.terrain',
     padding: 8,
     num_mip_levels: 4,
-    texture_data: {
-      [textureName]: { textures: `textures/blocks/${textureName}` },
-    },
+    texture_data: textureData,
   };
   const rp = [
     ['manifest.json', jsonBytes(rpManifest)],

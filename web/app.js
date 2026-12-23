@@ -657,6 +657,9 @@ function renderBlockProps() {
   wrap.appendChild(selectRow('Inventory category', ['construction', 'nature', 'equipment', 'items', 'none'], p.category || 'construction', (v) => { p.category = v; changed(); }));
   wrap.appendChild(textRow('Inventory group', p.group || '', (v) => { p.group = v; }));
   wrap.appendChild(checkRow('Hidden in commands', p.hidden_in_commands, (v) => { p.hidden_in_commands = v; changed(); }));
+  wrap.appendChild(selectRow('Render method', ['opaque', 'alpha_test', 'alpha_test_single_sided', 'blend', 'double_sided', 'blend_to_opaque', 'alpha_test_single_sided_to_opaque'], p.render_method || 'opaque', (v) => { p.render_method = v; changed(); }));
+  wrap.appendChild(checkRow('Ambient occlusion', p.ambient_occlusion !== false, (v) => { p.ambient_occlusion = v; changed(); }));
+  wrap.appendChild(checkRow('Face dimming', p.face_dimming, (v) => { p.face_dimming = v; changed(); }));
 }
 
 // -------------------------------------------------------------- validation -

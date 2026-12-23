@@ -1081,7 +1081,63 @@ pub fn resolve_namespace(m: &Model, namespace: Option<&str>) -> Result<String, S
     Ok(ns.to_string())
 }
 
+pub const RENDER_METHODS: [&str; 7] = [
+    "opaque",
+    "alpha_test",
+    "alpha_test_single_sided",
+    "blend",
+    "double_sided",
+    "blend_to_opaque",
+    "alpha_test_single_sided_to_opaque",
+];
+
+/// Distinct per-face material_instance names, first-seen order.
+pub fn collect_material_instances(m: &Model) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for bone in &m.bones {
+        for cube in &bone.cubes {
+            for face in cube.faces.iter().flatten() {
+                if let Some(name) = &face.material_instance {
+                    if !name.is_empty() && !out.contains(name) {
+                        out.push(name.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// (blocks.json entry, modern block definition, .lang line, voxel shape)
+fn material_instances_value(m: &Model, default_texture: &str) -> Value {
+    let p = &m.block_props;
+    let entry = |tex: &str| {
+        let mut pairs: Vec<(String, Value)> = vec![
+            ("texture".to_string(), Value::Str(tex.to_string())),
+            (
+                "render_method".to_string(),
+                Value::Str(if p.render_method.is_empty() { "opaque".to_string() } else { p.render_method.clone() }),
+            ),
+            (
+                "ambient_occlusion".to_string(),
+                Value::Num(if p.ambient_occlusion { 1.0 } else { 0.0 }),
+            ),
+        ];
+        if p.face_dimming {
+            pairs.push(("face_dimming".to_string(), Value::Bool(true)));
+        }
+        Value::Obj(pairs)
+    };
+    let mut pairs: Vec<(String, Value)> = vec![("*".to_string(), entry(default_texture))];
+    for name in collect_material_instances(m) {
+        if name == "*" {
+            continue;
+        }
+        pairs.push((name.clone(), entry(&name)));
+    }
+    Value::Obj(pairs)
+}
+
 pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, display_name: Option<&str>, namespace: Option<&str>) -> Result<(Value, Value, String, Value), String> {
     let short = short_name(&m.identifier);
     let ns = resolve_namespace(m, namespace)?;
@@ -1126,16 +1182,7 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
                             "minecraft:geometry",
                             json::obj(vec![("identifier", Value::Str(m.identifier.clone()))]),
                         ),
-                        (
-                            "minecraft:material_instances",
-                            json::obj(vec![(
-                                "*",
-                                json::obj(vec![
-                                    ("texture", Value::Str(tex.clone())),
-                                    ("render_method", Value::Str("opaque".to_string())),
-                                ]),
-                            )]),
-                        ),
+                        ("minecraft:material_instances", material_instances_value(m, &tex)),
                         (
                             "minecraft:collision_box",
                             json::obj(vec![
@@ -1339,18 +1386,34 @@ pub fn build_addon_packs(
         blocks_pairs.extend(inner);
     }
     let blocks_json = Value::Obj(blocks_pairs);
+    let mut texture_data_pairs: Vec<(String, Value)> = vec![(
+        texture_name.clone(),
+        json::obj(vec![("textures", Value::Str(format!("textures/blocks/{}", texture_name)))]),
+    )];
+    {
+        let mi = block_def
+            .get("minecraft:block")
+            .and_then(|b| b.get("components"))
+            .and_then(|c| c.get("minecraft:material_instances"));
+        if let Some(Value::Obj(entries)) = mi {
+            for (_, entry_v) in entries {
+                if let Some(key) = entry_v.get("texture").and_then(|v| v.as_str()) {
+                    if !texture_data_pairs.iter().any(|(k, _)| k == key) {
+                        texture_data_pairs.push((
+                            key.to_string(),
+                            json::obj(vec![("textures", Value::Str(format!("textures/blocks/{}", texture_name)))]),
+                        ));
+                    }
+                }
+            }
+        }
+    }
     let terrain_texture = json::obj(vec![
         ("resource_pack_name", Value::Str("BlockBenchBlock".to_string())),
         ("texture_name", Value::Str("atlas.terrain".to_string())),
         ("padding", Value::Num(8.0)),
         ("num_mip_levels", Value::Num(4.0)),
-        (
-            "texture_data",
-            json::obj(vec![(
-                &texture_name.clone(),
-                json::obj(vec![("textures", Value::Str(format!("textures/blocks/{}", texture_name)))]),
-            )]),
-        ),
+        ("texture_data", Value::Obj(texture_data_pairs)),
     ]);
     let rp = vec![
         ("manifest.json".to_string(), json_bytes(&rp_manifest)),
@@ -1645,6 +1708,33 @@ mod tests {
         assert!(addon.windows(20).any(|w| w == b"slab_block_bp.mcpack"));
         assert!(addon.windows(20).any(|w| w == b"slab_block_rp.mcpack"));
         assert!(build_addon(&m, None, None, None, Some("minecraft"), None, [0, 0, 1]).is_err());
+    }
+
+    #[test]
+    fn named_material_instances_and_render_method() {
+        let mut m = preset("full").unwrap();
+        // full preset cube is per-face; tag two faces with instances
+        m.bones[0].cubes[0].faces[0].as_mut().unwrap().material_instance = Some("glass_side".to_string());
+        m.bones[0].cubes[0].faces[4].as_mut().unwrap().material_instance = Some("top_mat".to_string());
+        m.block_props.render_method = "alpha_test".to_string();
+        m.block_props.face_dimming = true;
+        assert_eq!(collect_material_instances(&m), ["glass_side", "top_mat"]);
+        let (_, blockdef, _, _) = export_snippets(&m, None, None, None, None).unwrap();
+        let mi = blockdef.get("minecraft:block").unwrap().get("components").unwrap().get("minecraft:material_instances").unwrap();
+        assert!(mi.get("*").is_some());
+        let glass = mi.get("glass_side").unwrap();
+        assert_eq!(glass.get("texture").and_then(|v| v.as_str()), Some("glass_side"));
+        assert_eq!(glass.get("render_method").and_then(|v| v.as_str()), Some("alpha_test"));
+        assert_eq!(glass.get("ambient_occlusion").and_then(|v| v.as_num()), Some(1.0));
+        assert_eq!(glass.get("face_dimming").and_then(|v| v.as_bool()), Some(true));
+        let mut bad = preset("full").unwrap();
+        bad.bones[0].cubes[0].faces[0].as_mut().unwrap().material_instance = Some("Bad Name".to_string());
+        let issues = crate::validate::validate(&bad);
+        assert!(issues.iter().any(|i| i.code == "BBB028"), "{:?}", issues);
+        let mut bad2 = preset("full").unwrap();
+        bad2.block_props.render_method = "sparkly".to_string();
+        let issues = crate::validate::validate(&bad2);
+        assert!(issues.iter().any(|i| i.code == "BBB029"), "{:?}", issues);
     }
 
     fn canonical(v: &Value) -> Value {
