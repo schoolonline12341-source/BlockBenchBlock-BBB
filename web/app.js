@@ -949,6 +949,7 @@ function renderBlockProps() {
   }
   const recipe = (p.recipe = p.recipe || { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', unlock: 'ingredient' });
   wrap.appendChild(checkRow('Rotate when placed', p.placement_rotation, (v) => { p.placement_rotation = v; changed(); }));
+  wrap.appendChild(selectRow('Placement yaw offset', ['0', '90', '180', '270'], String(p.placement_rotation_offset || 0), (v) => { p.placement_rotation_offset = Number(v); changed(); }));
   wrap.appendChild(checkRow('Crafting recipe', recipe.enabled, (v) => { recipe.enabled = v; changed(); }));
   wrap.appendChild(textRow('Recipe ingredient', recipe.ingredient || '', (v) => { recipe.ingredient = v; validateSoon(); }));
   wrap.appendChild(numRow('Recipe count', recipe.count ?? 1, (v) => { recipe.count = v; validateSoon(); }));

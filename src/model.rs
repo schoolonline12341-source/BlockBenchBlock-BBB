@@ -123,6 +123,7 @@ pub struct BlockProps {
     pub flammable_destroy: f64,
     pub sound: String,
     pub placement_rotation: bool,
+    pub placement_rotation_offset: f64,
     pub collision_boxes: Vec<EditorBox>,
     pub selection_box: Option<EditorBox>,
     pub recipe_enabled: bool,
@@ -153,6 +154,7 @@ impl Default for BlockProps {
             flammable_destroy: 0.0,
             sound: "stone".to_string(),
             placement_rotation: false,
+            placement_rotation_offset: 0.0,
             collision_boxes: Vec::new(),
             selection_box: None,
             recipe_enabled: false,
@@ -660,6 +662,7 @@ pub fn from_editor_value(v: &Value) -> Model {
         p.flammable_destroy = get_num(bp.get("flammable_destroy").unwrap_or(&Value::Null), 0.0);
         p.sound = get_str(bp.get("sound"), "stone");
         p.placement_rotation = bp.get("placement_rotation").and_then(|x| x.as_bool()).unwrap_or(false);
+        p.placement_rotation_offset = get_num(bp.get("placement_rotation_offset").unwrap_or(&Value::Null), 0.0);
         if let Some(boxes) = bp.get("collision_boxes").and_then(|x| x.as_arr()) {
             p.collision_boxes = boxes
                 .iter()
@@ -849,6 +852,7 @@ pub fn block_props_to_editor_value(p: &BlockProps) -> Value {
         ("flammable_destroy", Value::Num(p.flammable_destroy)),
         ("sound", Value::Str(p.sound.clone())),
         ("placement_rotation", Value::Bool(p.placement_rotation)),
+        ("placement_rotation_offset", Value::Num(p.placement_rotation_offset)),
         (
             "collision_boxes",
             Value::Arr(p.collision_boxes.iter().map(box_value).collect()),
@@ -1234,15 +1238,18 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             description_fields.push(("menu_category", json::obj(menu)));
         }
         if p.placement_rotation {
+            // y_rotation_offset 180 = front face toward the placed-by player
+            // (Bedrock Wiki cardinal-orientation example); 0 (default) omitted.
+            let mut placement: Vec<(&str, Value)> = vec![(
+                "enabled_states",
+                Value::Arr(vec![Value::Str("minecraft:cardinal_direction".to_string())]),
+            )];
+            if matches!(p.placement_rotation_offset, 90.0 | 180.0 | 270.0) {
+                placement.push(("y_rotation_offset", Value::Num(p.placement_rotation_offset)));
+            }
             description_fields.push((
                 "traits",
-                json::obj(vec![(
-                    "minecraft:placement_direction",
-                    json::obj(vec![(
-                        "enabled_states",
-                        Value::Arr(vec![Value::Str("minecraft:cardinal_direction".to_string())]),
-                    )]),
-                )]),
+                json::obj(vec![("minecraft:placement_direction", json::obj(placement))]),
             ));
         }
     }
@@ -2135,6 +2142,16 @@ mod tests {
         assert!(rotations.iter().any(|(c, y)| c.contains("'south'") && *y == 180.0), "{:?}", rotations);
         assert!(rotations.iter().any(|(c, y)| c.contains("'west'") && *y == 90.0), "{:?}", rotations);
         assert!(rotations.iter().any(|(c, y)| c.contains("'east'") && *y == 270.0), "{:?}", rotations);
+        // y_rotation_offset: default 0 omitted; 180 = front faces the player.
+        let pd = traits.get("minecraft:placement_direction").unwrap();
+        assert!(pd.get("y_rotation_offset").is_none());
+        m.block_props.placement_rotation_offset = 180.0;
+        let (_, blockdef3, _, _) = export_snippets(&m, None, None, None, None).unwrap();
+        let pd180 = blockdef3.get("minecraft:block").unwrap().get("description").unwrap().get("traits").unwrap().get("minecraft:placement_direction").unwrap();
+        assert_eq!(pd180.get("y_rotation_offset").and_then(|v| v.as_num()), Some(180.0));
+        let mut bad = preset("slab").unwrap();
+        bad.block_props.placement_rotation_offset = 45.0;
+        assert!(crate::validate::validate(&bad).iter().any(|i| i.code == "BBB035"));
     }
 
     #[test]

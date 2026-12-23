@@ -91,6 +91,14 @@ pub fn validate(model: &Model) -> Vec<Issue> {
             &mut issues,
         );
     }
+    if !matches!(model.block_props.placement_rotation_offset, 0.0 | 90.0 | 180.0 | 270.0) {
+        err(
+            "BBB035",
+            format!("placement_rotation_offset \"{}\" is invalid (0, 90, 180 or 270)", model.block_props.placement_rotation_offset),
+            "$.block_props.placement_rotation_offset".to_string(),
+            &mut issues,
+        );
+    }
     {
         let rm = if model.block_props.render_method.is_empty() { "opaque" } else { &model.block_props.render_method };
         if !crate::model::RENDER_METHODS.contains(&rm) {

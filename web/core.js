@@ -100,6 +100,7 @@ export function defaultBlockProps(over = {}) {
     flammable_destroy: 0,
     sound: 'stone', // blocks.json sound group
     placement_rotation: false,
+    placement_rotation_offset: 0, // trait y_rotation_offset (0/90/180/270); 180 = front faces the player
     collision_boxes: [], // [] = auto single box from model bounds; entries are {origin,size}
     selection_box: null, // null = auto single box from model bounds; otherwise {origin,size}
     recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', unlock: 'ingredient' },
@@ -442,6 +443,10 @@ export function validateModel(model) {
   const category = model.block_props?.category ?? 'construction';
   if (!['construction', 'nature', 'equipment', 'items', 'none'].includes(category)) {
     err('BBB027', `block menu category "${category}" is invalid (construction, nature, equipment, items or none)`, '$.block_props.category');
+  }
+  const rotOffset = model.block_props?.placement_rotation_offset ?? 0;
+  if (![0, 90, 180, 270].includes(rotOffset)) {
+    err('BBB035', `placement_rotation_offset "${rotOffset}" is invalid (0, 90, 180 or 270)`, '$.block_props.placement_rotation_offset');
   }
   {
     const rm = model.block_props?.render_method ?? 'opaque';
@@ -992,8 +997,17 @@ export function exportSnippets(model, opts = {}) {
     // MS "Using Block Traits": placement_direction trait records the
     // cardinal direction when placed; permutations rotate the block with
     // minecraft:transformation (north 0, south 180, west 90, east 270).
+    const placementDirection = { enabled_states: ['minecraft:cardinal_direction'] };
+    // y_rotation_offset rotates the recorded placement direction; 180 makes
+    // the model's front (north face, rotation 0) face the player who placed
+    // it (Bedrock Wiki "Block Orientation": trait example uses 180). 0 is
+    // the default and is omitted.
+    const rotOffset = Number(props.placement_rotation_offset) || 0;
+    if (rotOffset && [90, 180, 270].includes(rotOffset)) {
+      placementDirection.y_rotation_offset = rotOffset;
+    }
     description.traits = {
-      'minecraft:placement_direction': { enabled_states: ['minecraft:cardinal_direction'] },
+      'minecraft:placement_direction': placementDirection,
     };
     blockObj.permutations = [
       ['north', 0], ['south', 180], ['west', 90], ['east', 270],

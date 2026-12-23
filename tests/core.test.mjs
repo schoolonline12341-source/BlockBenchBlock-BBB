@@ -456,6 +456,17 @@ ok('placement rotation: trait + cardinal permutations', () => {
   assert.equal(b.permutations.length, 4);
   const byDir = Object.fromEntries(b.permutations.map((p) => [p.condition.match(/== '(\w+)'/)[1], p.components['minecraft:transformation'].rotation]));
   assert.deepEqual(byDir, { north: [0, 0, 0], south: [0, 180, 0], west: [0, 90, 0], east: [0, 270, 0] });
+  // y_rotation_offset: 180 = front face toward the player (wiki example);
+  // the default 0 is omitted from the trait.
+  const off180 = PRESETS.slab();
+  off180.block_props.placement_rotation = true;
+  off180.block_props.placement_rotation_offset = 180;
+  const trait180 = exportSnippets(off180).block_definition['minecraft:block'].description.traits['minecraft:placement_direction'];
+  assert.equal(trait180.y_rotation_offset, 180);
+  assert.equal(b.description.traits['minecraft:placement_direction'].y_rotation_offset, undefined);
+  const bad = PRESETS.slab();
+  bad.block_props.placement_rotation_offset = 45;
+  assert.ok(validateModel(bad).some((i) => i.code === 'BBB035'));
 });
 
 ok('project round-trip preserves namespace/block props/texture/pack version', () => {
