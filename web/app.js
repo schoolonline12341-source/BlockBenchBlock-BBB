@@ -1407,25 +1407,202 @@ function applyPluginResult(result) {
   renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
 }
 
+// Known-choice params get a <select> instead of free text.
+const PARAM_CHOICES = {
+  preset: ['full', 'slab', 'pillar', 'stairs', 'crate', 'cross'],
+  shape: ['cylinder', 'disc', 'sphere', 'pyramid', 'stairs'],
+  plane: ['x', 'y', 'z'],
+  mode: ['copy', 'replace'],
+  channels: ['rgb', 'rgba', 'r', 'g', 'b', 'a'],
+};
+
+// Small parameter form built from the action's declared params (one
+// field per param, prefilled with its default). Blank fields are
+// omitted from the collected params so plugin defaults apply. Resolves
+// to the params object, or null when cancelled.
+function openPluginParamDialog(plugin, action) {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'plugin-dialog-backdrop';
+    const box = document.createElement('div');
+    box.className = 'plugin-dialog';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    const title = document.createElement('h3');
+    title.textContent = `${plugin.title}: ${action.title}`;
+    box.appendChild(title);
+    if (action.description) {
+      const desc = document.createElement('p');
+      desc.className = 'plugin-dialog-desc';
+      desc.textContent = action.description;
+      box.appendChild(desc);
+    }
+    const fields = new Map(); // name -> {input, kind}
+    for (const [name, def] of Object.entries(action.params || {})) {
+      const label = document.createElement('label');
+      label.className = 'plugin-field';
+      const caption = document.createElement('span');
+      let hint = '';
+      let input = null;
+      let kind = 'text';
+      if (Array.isArray(PARAM_CHOICES[name]) && typeof def === 'string') {
+        input = document.createElement('select');
+        for (const opt of PARAM_CHOICES[name]) {
+          const o = document.createElement('option');
+          o.value = opt; o.textContent = opt;
+          input.appendChild(o);
+        }
+        input.value = def;
+        kind = 'choice';
+      } else if (typeof def === 'boolean') {
+        label.classList.add('plugin-field-check');
+        input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = def;
+        kind = 'check';
+      } else if (typeof def === 'number') {
+        input = document.createElement('input');
+        input.type = 'number'; input.step = 'any'; input.value = String(def);
+        kind = 'number';
+      } else if (Array.isArray(def)) {
+        input = document.createElement('input');
+        input.type = 'text'; input.value = def.join(', ');
+        hint = 'numbers, comma-separated';
+        kind = 'vec';
+      } else if (def && typeof def === 'object') {
+        input = document.createElement('input');
+        input.type = 'text'; input.value = JSON.stringify(def);
+        hint = 'JSON object';
+        kind = 'json';
+      } else {
+        input = document.createElement('input');
+        input.type = 'text';
+        input.value = def == null ? '' : String(def);
+        hint = def === null ? 'blank = omit' : (def === undefined ? 'blank = keep current' : '');
+        kind = 'any';
+      }
+      caption.textContent = hint ? `${name} — ${hint}` : name;
+      label.appendChild(caption);
+      label.appendChild(input);
+      box.appendChild(label);
+      fields.set(name, { input, kind });
+    }
+    const actions = document.createElement('div');
+    actions.className = 'plugin-dialog-actions';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.textContent = 'Cancel';
+    const runBtn = document.createElement('button');
+    runBtn.textContent = 'Run plugin';
+    runBtn.classList.add('primary');
+    actions.appendChild(cancelBtn);
+    actions.appendChild(runBtn);
+    box.appendChild(actions);
+    backdrop.appendChild(box);
+
+    const close = (value) => {
+      backdrop.remove();
+      document.removeEventListener('keydown', onKey);
+      resolve(value);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') close(null); };
+    document.addEventListener('keydown', onKey);
+    cancelBtn.onclick = () => close(null);
+    backdrop.onmousedown = (e) => { if (e.target === backdrop) close(null); };
+    runBtn.onclick = () => {
+      const params = {};
+      for (const [name, { input, kind }] of fields) {
+        if (kind === 'check') { params[name] = input.checked; continue; }
+        if (kind === 'choice') { params[name] = input.value; continue; }
+        const raw = String(input.value).trim();
+        if (raw === '') continue; // blank = omit (plugin default applies)
+        if (kind === 'number') {
+          const n = parseFloat(raw);
+          if (!Number.isFinite(n)) { toast(`Plugin parameter "${name}" must be a number`, true); return; }
+          params[name] = n;
+        } else if (kind === 'vec') {
+          const nums = raw.split(/[\s,]+/).filter(Boolean).map(Number);
+          if (!nums.length || nums.some((n) => !Number.isFinite(n))) { toast(`Plugin parameter "${name}" must be comma-separated numbers`, true); return; }
+          params[name] = nums;
+        } else if (kind === 'json') {
+          try { params[name] = JSON.parse(raw); }
+          catch { toast(`Plugin parameter "${name}" must be valid JSON`, true); return; }
+        } else if (action.params[name] === null && raw !== '' && Number.isFinite(Number(raw))) {
+          params[name] = Number(raw);
+        } else {
+          params[name] = raw;
+        }
+      }
+      close(params);
+    };
+    document.body.appendChild(backdrop);
+    const first = box.querySelector('input, select');
+    if (first) first.focus();
+  });
+}
+
+function pluginInputFor(action) {
+  if (action.kind === 'create') return {};
+  if (action.kind === 'model') return state.model;
+  if (action.kind === 'texture') {
+    if (!state.textureRgba) throw new Error('no texture bound — upload or bind a texture first');
+    return { texture: { width: state.textureRgba.width, height: state.textureRgba.height, data: Uint8Array.from(state.textureRgba.data) } };
+  }
+  if (action.kind === 'model+texture') {
+    if (!state.textureRgba) throw new Error('no texture bound — upload or bind a texture first');
+    return { model: state.model, texture: { width: state.textureRgba.width, height: state.textureRgba.height, data: Uint8Array.from(state.textureRgba.data) } };
+  }
+  throw new Error(`unknown action kind ${action.kind}`);
+}
+
+// Texture Stitcher in the editor: pick several image files, stitch
+// them, and bind the resulting atlas as the current texture.
+async function pickStitcherFiles() {
+  const input = $('#file-stitch');
+  if (!input) throw new Error('stitch file input missing from the page');
+  input.value = '';
+  return new Promise((resolve) => {
+    input.onchange = () => resolve([...(input.files || [])]);
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+
+async function loadImageRgba(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error(`"${file.name}" could not be decoded as an image`));
+      img.src = url;
+    });
+    const rgba = extractRgba(img);
+    if (!rgba) throw new Error(`"${file.name}" could not be read as pixels`);
+    return { name: file.name, ...rgba };
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 async function executePluginAction(pluginId, actionMeta) {
   closeMenus();
   try {
     const plugin = await loadPluginModule(pluginId);
     const action = plugin.actions.find((a) => a.id === actionMeta.id);
     if (!action) throw new Error(`plugin ${pluginId} has no action ${actionMeta.id}`);
-    let input;
-    if (action.kind === 'create') input = {};
-    else if (action.kind === 'model') input = state.model;
-    else if (action.kind === 'texture') {
-      if (!state.textureRgba) throw new Error('no texture bound — upload or bind a texture first');
-      input = { texture: { width: state.textureRgba.width, height: state.textureRgba.height, data: Uint8Array.from(state.textureRgba.data) } };
-    } else if (action.kind === 'model+texture') {
-      if (!state.textureRgba) throw new Error('no texture bound — upload or bind a texture first');
-      input = { model: state.model, texture: { width: state.textureRgba.width, height: state.textureRgba.height, data: Uint8Array.from(state.textureRgba.data) } };
-    } else if (action.kind === 'multi-texture') {
-      throw new Error('the stitcher combines several textures — the editor binds one; use: node plugins/run.mjs run texture_stitcher stitch --consent --textures a.png,b.png --out-texture atlas.png');
-    } else throw new Error(`unknown action kind ${action.kind}`);
-    const result = action.run(input, {});
+    if (action.kind === 'multi-texture') {
+      const files = await pickStitcherFiles();
+      if (!files.length) return null;
+      const textures = [];
+      for (const f of files) textures.push(await loadImageRgba(f));
+      const result = action.run({ textures }, {});
+      applyPluginResult(result);
+      toast(`${result.summary} — bound as the current texture (placements: ${Object.keys(result.placements || {}).join(', ')})`);
+      return result;
+    }
+    const params = await openPluginParamDialog(plugin, action);
+    if (params === null) return null; // cancelled
+    const result = action.run(pluginInputFor(action), params);
     applyPluginResult(result);
     toast(result.summary || `Plugin ${pluginId}/${actionMeta.id} ran`);
     return result;
@@ -1449,9 +1626,13 @@ async function buildPluginsMenu() {
     return;
   }
   for (const plugin of man.plugins) {
+    const label = document.createElement('div');
+    label.className = 'menu-label';
+    label.textContent = plugin.title;
+    menu.appendChild(label);
     for (const action of plugin.actions) {
       const b = document.createElement('button');
-      b.textContent = `${plugin.title}: ${action.title}`;
+      b.textContent = action.title;
       b.title = action.description || '';
       b.onclick = () => { executePluginAction(plugin.id, action).catch(() => {}); };
       menu.appendChild(b);

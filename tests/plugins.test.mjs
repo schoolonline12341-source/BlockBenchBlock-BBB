@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import {
-  PRESETS, validateModel, makeModel, makeBone, makeCube, boxUvRects, FACES,
+  PRESETS, validateModel, makeModel, makeBone, makeCube, boxUvRects, FACES, renderPixels,
 } from '../web/core.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -326,6 +326,52 @@ ok('texture_stitcher: shelf packing placements are exact and non-overlapping', (
   assert.deepEqual(pxAt(r.texture, 0, 0), [0, 0, 0, 0], 'padding stays transparent');
 });
 
+ok('wrapModelUVs is sign-aware: presets gain no BBB016 and render identically', () => {
+  const wrapAction = act('repeating_textures', 'wrapModelUVs');
+  for (const [name, factory] of Object.entries(PRESETS)) {
+    const m = factory();
+    const texture = tex(m.texture_width, m.texture_height, (x, y) => [(x * 37) % 256, (y * 53) % 256, ((x + y) * 29) % 256, 255]);
+    const before = renderPixels(m, texture, { size: 64 });
+    const r = wrapAction.run(m, {});
+    assert.equal(validateModel(r.model).filter((i) => i.code === 'BBB016').length, 0, `${name}: no BBB016 after wrap`);
+    const after = renderPixels(r.model, texture, { size: 64 });
+    assert.deepEqual([...after.data], [...before.data], `${name}: render identical after wrap`);
+  }
+  // Flipped face (negative uv_size): the low corner anchors the wrap.
+  const flipped = makeModel({ texture_width: 16, texture_height: 16, bones: [makeBone({ cubes: [makeCube({
+    name: 'f', origin: [0, 0, 0], size: [16, 16, 16], uv_mode: 'per-face',
+    faces: { up: { uv: [40, 20], uv_size: [-16, -16] } },
+  })] })] });
+  const rf = wrapAction.run(flipped, {});
+  assert.deepEqual(rf.model.bones[0].cubes[0].faces.up.uv, [24, 20]); // lo 24 -> 8 shift -16, size kept
+  assert.deepEqual(rf.model.bones[0].cubes[0].faces.up.uv_size, [-16, -16]);
+});
+
+ok('true_mirror on the crate default adds no exact duplicates', () => {
+  const r = act('true_mirror', 'mirrorCubes').run(PRESETS.crate(), {});
+  const cubes = r.model.bones.flatMap((b) => b.cubes);
+  const keys = cubes.map((c) => JSON.stringify([c.origin, c.size, c.pivot, c.rotation, c.uv_mode, c.uv, c.faces]));
+  assert.equal(new Set(keys).size, keys.length, 'no exact duplicate cubes');
+  assert.ok(r.report.skippedDuplicates >= 1, `skipped ${r.report.skippedDuplicates}`);
+  assert.ok(cubes.length < 14, `crate mirror grew to ${cubes.length} cubes (was 14 with duplicates)`);
+});
+
+ok('shape_generator cylinder keeps every rotation within 45 degrees (no BBB013)', () => {
+  const r = act('shape_generator', 'generateShape').run(PRESETS.full(), {});
+  const segs = r.model.bones[0].cubes.slice(-r.report.cubesAdded);
+  for (const c of segs) assert.ok(Math.abs(c.rotation[1]) <= 45, `${c.name} rotation ${c.rotation[1]}`);
+  assert.equal(validateModel(r.model).filter((i) => i.code === 'BBB013').length, 0);
+});
+
+ok('repeat_it defaults stay inside the 30-unit limit on the crate (and warn when exceeded)', () => {
+  const def = act('repeat_it', 'repeatCubes').run(PRESETS.crate(), {});
+  assert.equal(def.report.exceedsLimit, false);
+  assert.equal(validateModel(def.model).filter((i) => i.code === 'BBB021').length, 0);
+  const big = act('repeat_it', 'repeatCubes').run(PRESETS.crate(), { offset: [0, 8, 0] });
+  assert.equal(big.report.exceedsLimit, true);
+  assert.match(big.summary, /WARNING.*30-unit/);
+});
+
 ok('repeating_textures: tile repeats pixels; wrapModelUVs wraps origins modulo texture', () => {
   const t = tex(2, 2, (x, y) => [x * 100, y * 100, 0, 255]);
   const tiled = act('repeating_textures', 'tileTexture').run({ texture: t }, { repeat_x: 2, repeat_y: 3 });
@@ -351,6 +397,23 @@ ok('editor + servers + CLI/MCP wiring for plugins is in place', () => {
   assert.match(app, /buildPluginsMenu/);
   assert.match(app, /consent/);
   assert.match(app, /\.\.\/plugins\/\$\{id\}\/\$\{id\}\.js/, 'lazy plugin import path');
+  // Plugins-check item 1: menu scrolls (CSS) and is grouped by plugin.
+  const css = readFileSync(join(ROOT, 'web', 'style.css'), 'utf8');
+  const dropdown = css.match(/\.dropdown\s*\{[^}]*\}/)[0];
+  assert.match(dropdown, /max-height:/);
+  assert.match(dropdown, /overflow-y:\s*auto/);
+  assert.match(css, /\.dropdown \.menu-label/);
+  assert.match(app, /menu-label/);
+  assert.match(app, /label\.textContent = plugin\.title/, 'menu grouped under plugin names');
+  // Plugins-check item 2: a parameter form built from action.params;
+  // the menu path must not run actions with bare {} params.
+  assert.match(app, /openPluginParamDialog/);
+  assert.match(app, /Object\.entries\(action\.params/, 'form fields come from the declared params');
+  assert.doesNotMatch(app, /action\.run\(input, \{\}\)/);
+  assert.match(app, /plugin-dialog/);
+  // Plugins-check item 3: stitcher picks several files in the editor.
+  assert.match(app, /pickStitcherFiles/);
+  assert.match(index, /id="file-stitch"[^>]*multiple/);
   const serverRs = readFileSync(join(ROOT, 'src', 'server.rs'), 'utf8');
   assert.match(serverRs, /\/plugins\/manifest\.json/);
   assert.match(serverRs, /\/api\/plugins/);
