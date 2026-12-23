@@ -2661,30 +2661,15 @@ mod tests {
         assert!(good.import_warnings.is_empty());
     }
 
-    fn canonical(v: &Value) -> Value {
-        match v {
-            Value::Obj(pairs) => {
-                let mut ps: Vec<(String, Value)> =
-                    pairs.iter().map(|(k, val)| (k.clone(), canonical(val))).collect();
-                ps.sort_by(|a, b| a.0.cmp(&b.0));
-                Value::Obj(ps)
-            }
-            Value::Arr(items) => Value::Arr(items.iter().map(canonical).collect()),
-            other => other.clone(),
-        }
-    }
-
     #[test]
-    fn committed_examples_validate_and_match_presets() {
-        // Drift guard shared with tests/core.test.mjs: both implementations
-        // must validate the committed example files and reproduce them
-        // from the presets.
-        let cases: [(&str, &str); 5] = [
-            ("full", include_str!("../examples/full_cube.geo.json")),
-            ("slab", include_str!("../examples/slab.geo.json")),
-            ("pillar", include_str!("../examples/pillar.geo.json")),
-            ("stairs", include_str!("../examples/stairs.geo.json")),
-            ("crate", include_str!("../examples/crate.geo.json")),
+    fn committed_examples_validate() {
+        // Shared with tests/core.test.mjs: every committed example must
+        // validate with zero errors in both implementations.
+        let cases: [(&str, &str); 4] = [
+            ("lantern", include_str!("../examples/lantern.geo.json")),
+            ("flower_pot", include_str!("../examples/flower_pot.geo.json")),
+            ("crystal_block", include_str!("../examples/crystal_block.geo.json")),
+            ("castle_turret", include_str!("../examples/castle_turret.geo.json")),
         ];
         for (name, text) in cases {
             let file_v = json::parse(text).unwrap();
@@ -2694,8 +2679,6 @@ mod tests {
                 .filter(|i| i.level == "error")
                 .collect();
             assert!(errors.is_empty(), "{}: {:?}", name, errors);
-            let exported = export_geometry(&preset(name).unwrap(), None);
-            assert_eq!(canonical(&exported), canonical(&file_v), "{} preset export drifted from committed example", name);
         }
     }
 

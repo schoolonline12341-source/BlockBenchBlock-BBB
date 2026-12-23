@@ -5,11 +5,10 @@ Model custom blocks in the browser, then validate, export and render them with a
 single dependency-free Rust binary — no GUI install, no crates.io downloads, works
 offline and in CI.
 
-![Crate block rendered by the BBB core](docs/img/crate.png)
-![Full stone block rendered by the BBB core](docs/img/full.png)
-![Slab block rendered by the BBB core](docs/img/slab.png)
-![Pillar block rendered by the BBB core](docs/img/pillar.png)
-![Stairs block rendered by the BBB core](docs/img/stairs.png)
+![Lantern block rendered by the BBB core](docs/img/lantern.png)
+![Flower pot block rendered by the BBB core](docs/img/flower_pot.png)
+![Crystal block rendered by the BBB core](docs/img/crystal_block.png)
+![Castle turret block rendered by the BBB core](docs/img/castle_turret.png)
 
 > **⛔ AI consent rule for plugins:** An AI must **never** run a plugin
 > unless the local user / requester asked for it or explicitly gave
@@ -214,9 +213,8 @@ clean-room) and [Craft Anything](https://github.com/storytold/craft-anything)
 ## Status & honest limits
 
 - **Verified:** JS spec tests (22/22) and Rust unit tests (22/22) both pass,
-  including a shared drift guard: both implementations validate the committed
-  `examples/*.geo.json` and reproduce them byte-for-byte (canonically) from the
-  presets. The preview-server API was smoke-tested (health/validate/export/
+  including a shared guard: both implementations validate the committed
+  `examples/*.geo.json` with zero errors. The preview-server API was smoke-tested (health/validate/export/
   render, token auth, traversal rejection). The authoring sandbox itself had no
   `rustc`, but the build was verified on a real toolchain and is now enforced by
   GitHub Actions (`.github/workflows/ci.yml`: cargo build/test, example

@@ -27,7 +27,7 @@ jobs:
           done
 
       - name: Render smoke test
-        run: ./target/release/bbb render examples/crate.geo.json --texture examples/textures/crate.png --out /tmp/crate_preview.png --size 256
+        run: ./target/release/bbb render examples/lantern.geo.json --texture examples/textures/lantern.png --out /tmp/lantern_preview.png --size 256
 
       - name: Plugin list smoke test (embedded manifest)
         run: |

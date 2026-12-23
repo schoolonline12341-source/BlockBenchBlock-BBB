@@ -1,10 +1,10 @@
 // Render example previews using the shared core rasterizer.
-// Run: node tools/gen_preview.mjs  ->  docs/img/{crate,full,slab,pillar,stairs}.png (512x512)
+// Run: node tools/gen_preview.mjs  ->  docs/img/{lantern,flower_pot,crystal_block,castle_turret}.png (512x512)
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { PRESETS, renderPixels } from '../web/core.js';
+import { importGeometry, renderPixels } from '../web/core.js';
 import { encodePng } from './png.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,15 +36,15 @@ function decodePngRgba(path) {
 
 mkdirSync(join(root, 'docs', 'img'), { recursive: true });
 const jobs = [
-  ['crate', 'examples/textures/crate.png', 'docs/img/crate.png'],
-  ['full', 'examples/textures/stone.png', 'docs/img/full.png'],
-  ['slab', 'examples/textures/stone.png', 'docs/img/slab.png'],
-  ['pillar', 'examples/textures/stone.png', 'docs/img/pillar.png'],
-  ['stairs', 'examples/textures/stone.png', 'docs/img/stairs.png'],
+  ['lantern', 'examples/textures/lantern.png', 'docs/img/lantern.png'],
+  ['flower_pot', 'examples/textures/flower_pot.png', 'docs/img/flower_pot.png'],
+  ['crystal_block', 'examples/textures/crystal_block.png', 'docs/img/crystal_block.png'],
+  ['castle_turret', 'examples/textures/castle_turret.png', 'docs/img/castle_turret.png'],
 ];
-for (const [preset, texPath, outPath] of jobs) {
+for (const [name, texPath, outPath] of jobs) {
   const texture = decodePngRgba(join(root, texPath));
-  const img = renderPixels(PRESETS[preset](), texture, { size: 512, background: [26, 30, 40, 255] });
+  const model = importGeometry(JSON.parse(readFileSync(join(root, 'examples', `${name}.geo.json`), 'utf8')));
+  const img = renderPixels(model, texture, { size: 512, background: [26, 30, 40, 255] });
   writeFileSync(join(root, outPath), encodePng(img.width, img.height, img.data));
   console.log('wrote', outPath);
 }
