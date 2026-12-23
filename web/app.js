@@ -1369,6 +1369,121 @@ function buildNewMenu() {
 $('#btn-new').onclick = (e) => { e.stopPropagation(); toggleMenu('#menu-new'); };
 $('#btn-export').onclick = (e) => { e.stopPropagation(); toggleMenu('#menu-export'); };
 
+// ------------------------------------------------------------------ plugins --
+// BBB-native plugins live in plugins/<id>/<id>.js (manifest:
+// plugins/manifest.json, served at /plugins/manifest.json by both
+// servers). The menu is built from the manifest; each plugin module is
+// imported lazily on first use and cached. Clicking a menu item IS the
+// local user's consent to run that action with its default params;
+// programmatic use via window.BBBPlugins.run additionally requires an
+// explicit {consent:true} — see the AI consent rule in plugins/README.md.
+const pluginModuleCache = new Map();
+let pluginManifestCache = null;
+
+async function fetchPluginManifest() {
+  if (pluginManifestCache) return pluginManifestCache;
+  const res = await fetch('plugins/manifest.json');
+  if (!res.ok) throw new Error(`server ${res.status} on plugins/manifest.json`);
+  pluginManifestCache = await res.json();
+  return pluginManifestCache;
+}
+
+async function loadPluginModule(id) {
+  if (!pluginModuleCache.has(id)) {
+    const mod = await import(`../plugins/${id}/${id}.js`);
+    pluginModuleCache.set(id, mod.default);
+  }
+  return pluginModuleCache.get(id);
+}
+
+function applyPluginResult(result) {
+  if (result.model) state.model = result.model;
+  if (result.texture) {
+    const t = result.texture;
+    state.textureRgba = { width: t.width, height: t.height, data: Uint8Array.from(t.data) };
+    refreshTextureImage();
+  }
+  state.selection = null;
+  renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
+}
+
+async function executePluginAction(pluginId, actionMeta) {
+  closeMenus();
+  try {
+    const plugin = await loadPluginModule(pluginId);
+    const action = plugin.actions.find((a) => a.id === actionMeta.id);
+    if (!action) throw new Error(`plugin ${pluginId} has no action ${actionMeta.id}`);
+    let input;
+    if (action.kind === 'create') input = {};
+    else if (action.kind === 'model') input = state.model;
+    else if (action.kind === 'texture') {
+      if (!state.textureRgba) throw new Error('no texture bound — upload or bind a texture first');
+      input = { texture: { width: state.textureRgba.width, height: state.textureRgba.height, data: Uint8Array.from(state.textureRgba.data) } };
+    } else if (action.kind === 'model+texture') {
+      if (!state.textureRgba) throw new Error('no texture bound — upload or bind a texture first');
+      input = { model: state.model, texture: { width: state.textureRgba.width, height: state.textureRgba.height, data: Uint8Array.from(state.textureRgba.data) } };
+    } else if (action.kind === 'multi-texture') {
+      throw new Error('the stitcher combines several textures — the editor binds one; use: node plugins/run.mjs run texture_stitcher stitch --consent --textures a.png,b.png --out-texture atlas.png');
+    } else throw new Error(`unknown action kind ${action.kind}`);
+    const result = action.run(input, {});
+    applyPluginResult(result);
+    toast(result.summary || `Plugin ${pluginId}/${actionMeta.id} ran`);
+    return result;
+  } catch (e) {
+    toast(`Plugin failed: ${(e && e.message) || e}`, true);
+    throw e;
+  }
+}
+
+async function buildPluginsMenu() {
+  const menu = $('#menu-plugins');
+  if (!menu) return;
+  menu.innerHTML = '';
+  let man;
+  try { man = await fetchPluginManifest(); }
+  catch {
+    const b = document.createElement('button');
+    b.textContent = 'Plugins unavailable — serve with `bbb serve` or the preview shim';
+    b.disabled = true;
+    menu.appendChild(b);
+    return;
+  }
+  for (const plugin of man.plugins) {
+    for (const action of plugin.actions) {
+      const b = document.createElement('button');
+      b.textContent = `${plugin.title}: ${action.title}`;
+      b.title = action.description || '';
+      b.onclick = () => { executePluginAction(plugin.id, action).catch(() => {}); };
+      menu.appendChild(b);
+    }
+  }
+}
+
+// Public host API (browser console / in-page agents). AI CONSENT RULE:
+// an AI must never run a plugin unless the local user/requester asked
+// for it or gave consent — hence the explicit {consent:true} argument,
+// mirroring `node plugins/run.mjs run ... --consent`. Listing is free.
+window.BBBPlugins = {
+  list: () => fetchPluginManifest(),
+  async run(pluginId, actionId, input, params = {}, opts = {}) {
+    if (!opts.consent) {
+      throw new Error(`BBBPlugins.run("${pluginId}", "${actionId}") refused: pass {consent:true} only after the local user/requester asked for the plugin or consented (AI consent rule, plugins/README.md)`);
+    }
+    const plugin = await loadPluginModule(pluginId);
+    const action = plugin.actions.find((a) => a.id === actionId);
+    if (!action) throw new Error(`plugin ${pluginId} has no action ${actionId}`);
+    return action.run(input, params);
+  },
+};
+
+const btnPlugins = $('#btn-plugins');
+if (btnPlugins) btnPlugins.onclick = (e) => {
+  e.stopPropagation();
+  const menu = $('#menu-plugins');
+  if (menu && !menu.children.length) buildPluginsMenu();
+  toggleMenu('#menu-plugins');
+};
+
 function shortName() {
   return (state.model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
 }

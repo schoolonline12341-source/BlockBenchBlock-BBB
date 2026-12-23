@@ -1,0 +1,542 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "baked_ambient_occlusion",
+      "title": "Mr Salmon's Baked Ambient Occlusion",
+      "version": "1.0.0",
+      "group": "Nice for textures",
+      "description": "Adds instant baked shading to textures: per-face direction shading plus corner darkening inside each face UV rect.",
+      "file": "plugins/baked_ambient_occlusion/baked_ambient_occlusion.js",
+      "upstream": {
+        "author": "Kai Salmon",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/baked_ambient_occlusion"
+      },
+      "actions": [
+        {
+          "id": "bakeAO",
+          "title": "Bake AO shading into texture",
+          "kind": "model+texture",
+          "description": "Input {model, texture}. Multiplies texels in each face rect (clipped to the texture) by face factor (up/side/down params) and an edge falloff: texels near rect corners/edges darken by up to edge_darkening.",
+          "params": {
+            "up": 1,
+            "side": 0.92,
+            "down": 0.72,
+            "edge_darkening": 0.25
+          }
+        }
+      ]
+    },
+    {
+      "id": "bedrock_block_transforms",
+      "title": "Bedrock Block Transformation Preview",
+      "version": "1.0.0",
+      "group": "Must have",
+      "description": "Edit and preview a block transformation (move, rotate, scale about a pivot); apply bakes it into the cubes.",
+      "file": "plugins/bedrock_block_transforms/bedrock_block_transforms.js",
+      "upstream": {
+        "author": "JannisX11",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/bedrock_block_transforms"
+      },
+      "actions": [
+        {
+          "id": "previewTransform",
+          "title": "Preview transform (no changes)",
+          "kind": "model",
+          "description": "Returns the current bounds and the bounds the model (cube corners) would have after move/rotate/scale about the pivot. The model itself is returned unchanged.",
+          "params": {
+            "move": [
+              0,
+              0,
+              0
+            ],
+            "rotate": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ],
+            "pivot": [
+              0,
+              8,
+              0
+            ]
+          }
+        },
+        {
+          "id": "applyTransform",
+          "title": "Apply transform (bake into model)",
+          "kind": "model",
+          "description": "Move/rotate/scale every cube (and bone pivots) about the pivot. Point positions are transformed exactly; per-axis scale multiplies cube size; rotation is added to each cube rotation. Undoable in the editor.",
+          "params": {
+            "move": [
+              0,
+              0,
+              0
+            ],
+            "rotate": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ],
+            "pivot": [
+              0,
+              8,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "block_multi_collisions",
+      "title": "Block Multi-Collision Editor",
+      "version": "1.0.0",
+      "group": "Must have",
+      "description": "Make and generate several collision boxes for one Bedrock block from its cubes (BBB collision_boxes, BBB034 limits).",
+      "file": "plugins/block_multi_collisions/block_multi_collisions.js",
+      "upstream": {
+        "author": "minato4743",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/block_multi_collisions"
+      },
+      "actions": [
+        {
+          "id": "fromCubes",
+          "title": "Generate collision boxes from cubes",
+          "kind": "model",
+          "description": "One collision box per cube (inflate applied, clamped to BBB034 limits, zero-size dropped, capped at 16). Rotated cubes contribute their unrotated box — collision boxes are axis-aligned in Bedrock. Replaces block_props.collision_boxes.",
+          "params": {
+            "include_hidden": false,
+            "max_boxes": 16
+          }
+        },
+        {
+          "id": "mergeAdjacent",
+          "title": "Merge adjacent collision boxes",
+          "kind": "model",
+          "description": "On the current block_props.collision_boxes: removes exact duplicates and repeatedly merges box pairs that share a full face.",
+          "params": {}
+        },
+        {
+          "id": "clearBoxes",
+          "title": "Clear collision boxes (auto)",
+          "kind": "model",
+          "description": "Empties block_props.collision_boxes so BBB derives the single auto box from the model bounds on export.",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "let_there_be_noise",
+      "title": "Let there Be Noise",
+      "version": "1.0.0",
+      "group": "Nice for textures",
+      "description": "Adds deterministic seeded noise to textures, with selection rect and colour-channel support.",
+      "file": "plugins/let_there_be_noise/let_there_be_noise.js",
+      "upstream": {
+        "author": "Momoko",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/let_there_be_noise"
+      },
+      "actions": [
+        {
+          "id": "addNoise",
+          "title": "Add noise to texture",
+          "kind": "texture",
+          "description": "Adds uniform random delta in [-amount, +amount] per selected channel per texel (seeded, reproducible). selection {x,y,width,height} optional (default whole texture); transparent texels are only noised when the alpha channel is selected.",
+          "params": {
+            "amount": 24,
+            "seed": 1234,
+            "channels": "rgb",
+            "selection": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "minecraft_block_wizard",
+      "title": "Minecraft Block Wizard",
+      "version": "1.0.0",
+      "group": "Must have",
+      "description": "Guided creation of custom Bedrock blocks: pick a shape + block properties, get a complete valid BBB model.",
+      "file": "plugins/minecraft_block_wizard/minecraft_block_wizard.js",
+      "upstream": {
+        "author": "JannisX11 & Mojang Studios",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/minecraft_block_wizard"
+      },
+      "actions": [
+        {
+          "id": "createBlock",
+          "title": "Create guided block (new model)",
+          "kind": "create",
+          "description": "Build a new model from wizard answers: shape preset plus namespace/display name/category/render method/destruction/light/friction/map/sound/recipe settings.",
+          "params": {
+            "name": "my_block",
+            "namespace": "bbb",
+            "preset": "full",
+            "display_name": "",
+            "category": "construction",
+            "group": "",
+            "hidden_in_commands": false,
+            "render_method": "opaque",
+            "destroy_time": null,
+            "explosion_resistance": null,
+            "light_emission": null,
+            "light_dampening": null,
+            "friction": null,
+            "map_color": "",
+            "flammable": false,
+            "sound": "stone",
+            "placement_rotation": false,
+            "placement_rotation_offset": 0,
+            "recipe_enabled": false,
+            "recipe_ingredient": "minecraft:stone",
+            "recipe_count": 1
+          }
+        },
+        {
+          "id": "applySettings",
+          "title": "Apply wizard settings to current model",
+          "kind": "model",
+          "description": "Keep the existing geometry; set identifier/namespace/block properties from wizard answers.",
+          "params": {
+            "display_name": "",
+            "category": "construction",
+            "group": "",
+            "hidden_in_commands": false,
+            "render_method": "opaque",
+            "destroy_time": null,
+            "explosion_resistance": null,
+            "light_emission": null,
+            "light_dampening": null,
+            "friction": null,
+            "map_color": "",
+            "flammable": false,
+            "sound": "stone",
+            "placement_rotation": false,
+            "placement_rotation_offset": 0,
+            "recipe_enabled": false,
+            "recipe_ingredient": "minecraft:stone",
+            "recipe_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "optimize",
+      "title": "Optimize",
+      "version": "1.0.0",
+      "group": "Must have",
+      "description": "Hides concealed faces for better performance: removes faces fully covered by neighbouring cubes.",
+      "file": "plugins/optimize/optimize.js",
+      "upstream": {
+        "author": "Krozi",
+        "url": "https://github.com/JannisX11/blockbench-plugins/blob/master/plugins/optimize.js"
+      },
+      "actions": [
+        {
+          "id": "hideConcealedFaces",
+          "title": "Remove concealed faces",
+          "kind": "model",
+          "description": "Deletes every face whose rectangle is fully covered by opposite faces of neighbouring axis-aligned cubes on the same plane. Rotated cubes/bones are skipped and reported.",
+          "params": {}
+        },
+        {
+          "id": "removeHiddenCubes",
+          "title": "Remove hidden cubes",
+          "kind": "model",
+          "description": "Deletes cubes flagged invisible (visible === false) from every bone.",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "palette_swap",
+      "title": "Palette Swap",
+      "version": "1.0.0",
+      "group": "Nice for textures",
+      "description": "Recolours a whole family of shades at once (exact colour map + hue/saturation/value shift).",
+      "file": "plugins/palette_swap/palette_swap.js",
+      "upstream": {
+        "author": "Cmetanochkaa (Cmetanochka Creations)",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/palette_swap"
+      },
+      "actions": [
+        {
+          "id": "swapColors",
+          "title": "Swap exact colours",
+          "kind": "texture",
+          "description": "params.map maps \"#RRGGBB\" -> \"#RRGGBB\"; every pixel with that exact RGB (alpha preserved, unless the pixel is fully transparent) is recoloured. Unmapped colours are untouched.",
+          "params": {
+            "map": {}
+          }
+        },
+        {
+          "id": "shiftHsv",
+          "title": "Shift hue/saturation/value",
+          "kind": "texture",
+          "description": "Rotate every opaque pixel by params.hue degrees (0..360), multiply saturation by params.saturation and value by params.value, in HSV space. Whole-family recolour without an exact map.",
+          "params": {
+            "hue": 180,
+            "saturation": 1,
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "plaster",
+      "title": "Plaster",
+      "version": "1.0.0",
+      "group": "Must have",
+      "description": "Fixes thin lines at texture edges by slightly shrinking UVs (insets every face rect).",
+      "file": "plugins/plaster/plaster.js",
+      "upstream": {
+        "author": "JannisX11",
+        "url": "https://github.com/JannisX11/blockbench-plugins/blob/master/plugins/plaster.js"
+      },
+      "actions": [
+        {
+          "id": "plasterUVs",
+          "title": "Shrink UVs by inset",
+          "kind": "model",
+          "description": "Converts box-UV cubes to per-face (exact box rects) when convert_box is true, then insets each face rect by `inset` texels per side. Centre and negative-size (flipped) conventions preserved.",
+          "params": {
+            "inset": 0.06,
+            "convert_box": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "quick_box_uv_layout",
+      "title": "Quick Box-UV Layout",
+      "version": "1.0.0",
+      "group": "Very useful for building",
+      "description": "Changes per-face UV cubes to a box UV layout (exact-match verified, or forced), and back.",
+      "file": "plugins/quick_box_uv_layout/quick_box_uv_layout.js",
+      "upstream": {
+        "author": "Manuel-3",
+        "url": "https://github.com/JannisX11/blockbench-plugins/blob/master/plugins/quick_box_uv_layout.js"
+      },
+      "actions": [
+        {
+          "id": "toBoxUv",
+          "title": "Per-face -> box UV",
+          "kind": "model",
+          "description": "Converts per-face cubes whose rects exactly match a box layout at the derived offset. force=true converts anyway at params uv (or the derived candidate), discarding per-face rects. Box cubes are skipped.",
+          "params": {
+            "force": false,
+            "uv": null
+          }
+        },
+        {
+          "id": "toPerFaceUv",
+          "title": "Box UV -> per-face",
+          "kind": "model",
+          "description": "Materialises box-UV cubes as per-face mode using the exact box rects (the inverse edit; useful before per-face tweaks or the Plaster plugin).",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "repeat_it",
+      "title": "Repeat It",
+      "version": "1.0.0",
+      "group": "Very useful for building",
+      "description": "Repeats cubes (or a whole bone) with an offset applied to each copy.",
+      "file": "plugins/repeat_it/repeat_it.js",
+      "upstream": {
+        "author": "Ocraftyone",
+        "url": "https://github.com/JannisX11/blockbench-plugins/blob/master/plugins/repeat_it.js"
+      },
+      "actions": [
+        {
+          "id": "repeatCubes",
+          "title": "Repeat cubes with offset",
+          "kind": "model",
+          "description": "For each target cube (cube_names; empty = every cube), add `count` copies stepped by `offset` (and `rotation_step`) per copy. Copies keep UV/pivot-relative data, names get a _r{i} suffix.",
+          "params": {
+            "count": 2,
+            "offset": [
+              0,
+              8,
+              0
+            ],
+            "rotation_step": [
+              0,
+              0,
+              0
+            ],
+            "cube_names": []
+          }
+        },
+        {
+          "id": "repeatBone",
+          "title": "Repeat a bone with offset",
+          "kind": "model",
+          "description": "Duplicate a whole bone (bone_name; default first bone) `count` times, stepping the bone pivot and every cube by `offset` per copy. New bones keep the original parent.",
+          "params": {
+            "count": 2,
+            "offset": [
+              16,
+              0,
+              0
+            ],
+            "bone_name": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "repeating_textures",
+      "title": "Repeating Textures",
+      "version": "1.0.0",
+      "group": "Nice for textures",
+      "description": "Enables repeating (tiling) textures: tile the pixels and/or wrap model UV origins into texture space.",
+      "file": "plugins/repeating_textures/repeating_textures.js",
+      "upstream": {
+        "author": "0x13F",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/repeating_textures"
+      },
+      "actions": [
+        {
+          "id": "tileTexture",
+          "title": "Tile texture NxM",
+          "kind": "texture",
+          "description": "Repeats the texture repeat_x by repeat_y times (output width*repeat_x, height*repeat_y, capped at 4096 per side). Pair with larger model texture_width/height + wrapModelUVs, or scaled-up UVs, to actually tile on the block.",
+          "params": {
+            "repeat_x": 2,
+            "repeat_y": 2
+          }
+        },
+        {
+          "id": "wrapModelUVs",
+          "title": "Wrap model UV origins",
+          "kind": "model",
+          "description": "Wraps every UV origin into [0, texture_width/height) via modulo (uv_size unchanged). Faces whose |uv_size| exceeds the texture in an axis are listed in the report (they still sample outside).",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "shape_generator",
+      "title": "Shape Generator",
+      "version": "1.0.0",
+      "group": "Very useful for building",
+      "description": "Generates shapes (cylinder, disc, sphere, pyramid, stairs) as BBB cubes.",
+      "file": "plugins/shape_generator/shape_generator.js",
+      "upstream": {
+        "author": "dragonmaster95",
+        "url": "https://github.com/JannisX11/blockbench-plugins/blob/master/plugins/shape_generator.js"
+      },
+      "actions": [
+        {
+          "id": "generateShape",
+          "title": "Generate shape",
+          "kind": "model",
+          "description": "Adds generated cubes to the first bone (or replaces the whole model with one bone when replace=true). center is in BBB coords (x/z centred, y up from 0). Cylinder/disc use rotated segment cubes; sphere quantises by `step`.",
+          "params": {
+            "shape": "cylinder",
+            "radius": 6,
+            "height": 12,
+            "segments": 10,
+            "thickness": 3,
+            "step": 2,
+            "center": [
+              0,
+              8,
+              0
+            ],
+            "name": "shape",
+            "replace": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "simplify",
+      "title": "Simplify Models",
+      "version": "1.0.0",
+      "group": "Very useful for building",
+      "description": "Rounds awkward cube sizes/positions (0.99 -> 1) by snapping the model to a grid.",
+      "file": "plugins/simplify/simplify.js",
+      "upstream": {
+        "author": "ThePinkHacker",
+        "url": "https://github.com/JannisX11/blockbench-plugins/blob/master/plugins/simplify.js"
+      },
+      "actions": [
+        {
+          "id": "simplifyModel",
+          "title": "Snap model to grid",
+          "kind": "model",
+          "description": "Snaps origin/size/pivot to `grid` (sizes clamped >= min_size), bone pivots too, cube/face UVs to `uv_grid`, and rotations to `rotation_grid` degrees when > 0.",
+          "params": {
+            "grid": 0.5,
+            "uv_grid": 1,
+            "rotation_grid": 0,
+            "min_size": 0.25
+          }
+        }
+      ]
+    },
+    {
+      "id": "texture_stitcher",
+      "title": "Texture Stitcher",
+      "version": "1.0.0",
+      "group": "Nice for textures",
+      "description": "Combines several textures into one atlas and reports each placement for UV remapping.",
+      "file": "plugins/texture_stitcher/texture_stitcher.js",
+      "upstream": {
+        "author": "McHorse",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/texture_stitcher"
+      },
+      "actions": [
+        {
+          "id": "stitch",
+          "title": "Stitch textures into atlas",
+          "kind": "multi-texture",
+          "description": "Input {textures: [{name,width,height,data}]}. Shelf-packs in input order into one RGBA atlas. params: width (0 = auto power-of-two), padding (transparent gap texels around each texture).",
+          "params": {
+            "width": 0,
+            "padding": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "true_mirror",
+      "title": "True Mirror",
+      "version": "1.0.0",
+      "group": "Very useful for building",
+      "description": "Mirrors only the specified cubes across a plane (copy or replace) and keeps all asymmetric details untouched.",
+      "file": "plugins/true_mirror/true_mirror.js",
+      "upstream": {
+        "author": "Kegoscho",
+        "url": "https://github.com/JannisX11/blockbench-plugins/tree/master/plugins/true_mirror"
+      },
+      "actions": [
+        {
+          "id": "mirrorCubes",
+          "title": "Mirror cubes across plane",
+          "kind": "model",
+          "description": "plane x/y/z at position `at`; mode \"copy\" adds mirrored copies (_mirror suffix), mode \"replace\" mirrors in place. cube_names empty = every cube. UVs are kept (the texture reads mirrored, as a real reflection requires).",
+          "params": {
+            "plane": "x",
+            "at": 0,
+            "mode": "copy",
+            "cube_names": []
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -99,6 +99,9 @@ async function handleApi(req, res, path) {
   if (path === '/api/examples') {
     return sendJson(res, 200, { presets: presetNames(), examples: presetNames().map((p) => exportGeometry(PRESETS[p]())) });
   }
+  if (path === '/api/plugins') {
+    return sendJson(res, 200, JSON.parse(readFileSync(join(ROOT, 'plugins', 'manifest.json'), 'utf8')));
+  }
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
   let payload;
   try { payload = JSON.parse((await readBody(req)).toString('utf8') || '{}'); }
@@ -165,6 +168,16 @@ const server = http.createServer(async (req, res) => {
         const body = readFileSync(full);
         res.writeHead(200, secureHeaders({ 'Content-Type': MIME[extname(full)] || 'application/octet-stream', 'Content-Length': body.length }));
         return res.end(body);
+      }
+    }
+    // BBB-native plugins (exact plugin-id paths only, read-only)
+    if (path === '/plugins/manifest.json' || /^\/plugins\/([a-z_]+)\/\1\.js$/.test(path)) {
+      const rel = path.slice('/plugins/'.length);
+      const full = join(ROOT, 'plugins', rel);
+      if (existsSync(full)) {
+        const body = readFileSync(full);
+        res.writeHead(200, secureHeaders({ 'Content-Type': MIME[extname(full)] || 'application/octet-stream', 'Content-Length': body.length }));
+        return res.end(req.method === 'HEAD' ? undefined : body);
       }
     }
     res.writeHead(404, secureHeaders({ 'Content-Type': 'text/plain' }));

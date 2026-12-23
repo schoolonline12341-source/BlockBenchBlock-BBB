@@ -29,6 +29,25 @@ const STYLE_CSS: &str = include_str!("../web/style.css");
 const TEX_STONE: &[u8] = include_bytes!("../examples/textures/stone.png");
 const TEX_PLANKS: &[u8] = include_bytes!("../examples/textures/planks.png");
 const TEX_CRATE: &[u8] = include_bytes!("../examples/textures/crate.png");
+// BBB-native plugins (plugins/<id>/<id>.js), embedded at compile time and
+// served by exact-match route only — no filesystem path is ever taken
+// from the request. See plugins/README.md (incl. the AI consent rule).
+const PLUGIN_MANIFEST: &str = include_str!("../plugins/manifest.json");
+const PLUGIN_BAKED_AMBIENT_OCCLUSION: &str = include_str!("../plugins/baked_ambient_occlusion/baked_ambient_occlusion.js");
+const PLUGIN_BEDROCK_BLOCK_TRANSFORMS: &str = include_str!("../plugins/bedrock_block_transforms/bedrock_block_transforms.js");
+const PLUGIN_BLOCK_MULTI_COLLISIONS: &str = include_str!("../plugins/block_multi_collisions/block_multi_collisions.js");
+const PLUGIN_LET_THERE_BE_NOISE: &str = include_str!("../plugins/let_there_be_noise/let_there_be_noise.js");
+const PLUGIN_MINECRAFT_BLOCK_WIZARD: &str = include_str!("../plugins/minecraft_block_wizard/minecraft_block_wizard.js");
+const PLUGIN_OPTIMIZE: &str = include_str!("../plugins/optimize/optimize.js");
+const PLUGIN_PALETTE_SWAP: &str = include_str!("../plugins/palette_swap/palette_swap.js");
+const PLUGIN_PLASTER: &str = include_str!("../plugins/plaster/plaster.js");
+const PLUGIN_QUICK_BOX_UV_LAYOUT: &str = include_str!("../plugins/quick_box_uv_layout/quick_box_uv_layout.js");
+const PLUGIN_REPEAT_IT: &str = include_str!("../plugins/repeat_it/repeat_it.js");
+const PLUGIN_REPEATING_TEXTURES: &str = include_str!("../plugins/repeating_textures/repeating_textures.js");
+const PLUGIN_SHAPE_GENERATOR: &str = include_str!("../plugins/shape_generator/shape_generator.js");
+const PLUGIN_SIMPLIFY: &str = include_str!("../plugins/simplify/simplify.js");
+const PLUGIN_TEXTURE_STITCHER: &str = include_str!("../plugins/texture_stitcher/texture_stitcher.js");
+const PLUGIN_TRUE_MIRROR: &str = include_str!("../plugins/true_mirror/true_mirror.js");
 
 const MAX_BODY: usize = 8 * 1024 * 1024;
 const MAX_HEADERS: usize = 64 * 1024;
@@ -265,6 +284,12 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                 ]),
             );
         }
+        "/api/plugins" => {
+            if req.method != "GET" {
+                return respond_error(stream, 405, "method not allowed");
+            }
+            respond(stream, 200, "application/json", PLUGIN_MANIFEST.as_bytes());
+        }
         "/api/validate" | "/api/export" | "/api/normalize" | "/api/render" | "/api/addon" => {
             if req.method != "POST" {
                 return respond_error(stream, 405, "method not allowed");
@@ -410,6 +435,22 @@ fn handle(stream: &mut TcpStream, token: &Option<String>) {
         "/examples/textures/stone.png" => ("image/png", TEX_STONE),
         "/examples/textures/planks.png" => ("image/png", TEX_PLANKS),
         "/examples/textures/crate.png" => ("image/png", TEX_CRATE),
+        "/plugins/manifest.json" => ("application/json", PLUGIN_MANIFEST.as_bytes()),
+        "/plugins/baked_ambient_occlusion/baked_ambient_occlusion.js" => ("text/javascript; charset=utf-8", PLUGIN_BAKED_AMBIENT_OCCLUSION.as_bytes()),
+        "/plugins/bedrock_block_transforms/bedrock_block_transforms.js" => ("text/javascript; charset=utf-8", PLUGIN_BEDROCK_BLOCK_TRANSFORMS.as_bytes()),
+        "/plugins/block_multi_collisions/block_multi_collisions.js" => ("text/javascript; charset=utf-8", PLUGIN_BLOCK_MULTI_COLLISIONS.as_bytes()),
+        "/plugins/let_there_be_noise/let_there_be_noise.js" => ("text/javascript; charset=utf-8", PLUGIN_LET_THERE_BE_NOISE.as_bytes()),
+        "/plugins/minecraft_block_wizard/minecraft_block_wizard.js" => ("text/javascript; charset=utf-8", PLUGIN_MINECRAFT_BLOCK_WIZARD.as_bytes()),
+        "/plugins/optimize/optimize.js" => ("text/javascript; charset=utf-8", PLUGIN_OPTIMIZE.as_bytes()),
+        "/plugins/palette_swap/palette_swap.js" => ("text/javascript; charset=utf-8", PLUGIN_PALETTE_SWAP.as_bytes()),
+        "/plugins/plaster/plaster.js" => ("text/javascript; charset=utf-8", PLUGIN_PLASTER.as_bytes()),
+        "/plugins/quick_box_uv_layout/quick_box_uv_layout.js" => ("text/javascript; charset=utf-8", PLUGIN_QUICK_BOX_UV_LAYOUT.as_bytes()),
+        "/plugins/repeat_it/repeat_it.js" => ("text/javascript; charset=utf-8", PLUGIN_REPEAT_IT.as_bytes()),
+        "/plugins/repeating_textures/repeating_textures.js" => ("text/javascript; charset=utf-8", PLUGIN_REPEATING_TEXTURES.as_bytes()),
+        "/plugins/shape_generator/shape_generator.js" => ("text/javascript; charset=utf-8", PLUGIN_SHAPE_GENERATOR.as_bytes()),
+        "/plugins/simplify/simplify.js" => ("text/javascript; charset=utf-8", PLUGIN_SIMPLIFY.as_bytes()),
+        "/plugins/texture_stitcher/texture_stitcher.js" => ("text/javascript; charset=utf-8", PLUGIN_TEXTURE_STITCHER.as_bytes()),
+        "/plugins/true_mirror/true_mirror.js" => ("text/javascript; charset=utf-8", PLUGIN_TRUE_MIRROR.as_bytes()),
         _ => return respond_error(stream, 404, "not found"),
     };
     if req.method == "HEAD" {

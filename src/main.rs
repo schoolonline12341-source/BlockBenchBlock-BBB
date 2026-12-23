@@ -43,9 +43,14 @@ COMMANDS:
   serve [--bind 127.0.0.1:8080]
       Run the editor UI + JSON API. Default loopback has no token; any
       non-loopback bind requires $BBB_TOKEN (or generates and prints one).
+  plugin list [--json]
+      List the BBB-native plugins in plugins/ (embedded manifest).
+      Running a plugin is done via the editor Plugins menu or
+      `node plugins/run.mjs run <id> <action> --consent ...` — an AI
+      must never run one without the requester's consent (plugins/README.md).
   mcp
       JSON-RPC/MCP-shaped tools over stdio (bbb_validate, bbb_info,
-      bbb_export, bbb_render) for coding agents.
+      bbb_export, bbb_render, bbb_plugin_list) for coding agents.
   version | --help
 
 EXAMPLES:
@@ -129,6 +134,7 @@ fn run(args: &[String]) -> i32 {
         "export" => cmd_export(&args[1..]),
         "pack" => cmd_pack(&args[1..]),
         "render" => cmd_render(&args[1..]),
+        "plugin" => cmd_plugin(&args[1..]),
         "serve" => match server::serve(flag(&args[1..], "--bind").unwrap_or("127.0.0.1:8080")) {
             Ok(()) => 0,
             Err(e) => {
@@ -145,6 +151,58 @@ fn run(args: &[String]) -> i32 {
         },
         other => {
             eprintln!("bbb: unknown command \"{}\"\n\n{}", other, HELP);
+            2
+        }
+    }
+}
+
+const PLUGIN_MANIFEST: &str = include_str!("../plugins/manifest.json");
+
+fn cmd_plugin(args: &[String]) -> i32 {
+    // Read-only discovery only. Executing plugins happens in the editor
+    // (Plugins menu) or via `node plugins/run.mjs run ... --consent`;
+    // the Rust binary deliberately does not execute plugin JS, and an
+    // AI must never run a plugin without the requester's consent.
+    if args.first().map(|s| s.as_str()) != Some("list") {
+        eprintln!("usage: bbb plugin list [--json]");
+        return 2;
+    }
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", PLUGIN_MANIFEST.trim_end());
+        return 0;
+    }
+    let man = match json::parse(PLUGIN_MANIFEST) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("bbb plugin: embedded manifest does not parse: {}", e);
+            return 2;
+        }
+    };
+    let plugins = man.get("plugins").and_then(|v| v.as_arr());
+    match plugins {
+        Some(list) => {
+            for p in list {
+                println!(
+                    "{} — {} [{}]",
+                    p.get("id").and_then(|v| v.as_str()).unwrap_or("?"),
+                    p.get("title").and_then(|v| v.as_str()).unwrap_or("?"),
+                    p.get("group").and_then(|v| v.as_str()).unwrap_or("?")
+                );
+                if let Some(actions) = p.get("actions").and_then(|v| v.as_arr()) {
+                    for a in actions {
+                        println!(
+                            "  {} ({}): {}",
+                            a.get("id").and_then(|v| v.as_str()).unwrap_or("?"),
+                            a.get("kind").and_then(|v| v.as_str()).unwrap_or("?"),
+                            a.get("title").and_then(|v| v.as_str()).unwrap_or("?")
+                        );
+                    }
+                }
+            }
+            0
+        }
+        None => {
+            eprintln!("bbb plugin: embedded manifest has no plugins array");
             2
         }
     }

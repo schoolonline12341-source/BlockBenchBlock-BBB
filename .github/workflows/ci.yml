@@ -29,6 +29,11 @@ jobs:
       - name: Render smoke test
         run: ./target/release/bbb render examples/crate.geo.json --texture examples/textures/crate.png --out /tmp/crate_preview.png --size 256
 
+      - name: Plugin list smoke test (embedded manifest)
+        run: |
+          ./target/release/bbb plugin list | grep -E "^(optimize|minecraft_block_wizard|texture_stitcher) —"
+          ./target/release/bbb plugin list --json | grep -c '"id":' 
+
       - name: Install Node
         uses: actions/setup-node@v4
         with:
@@ -36,3 +41,6 @@ jobs:
 
       - name: JS spec tests (shared core.js)
         run: node tests/core.test.mjs
+
+      - name: JS plugin tests (plugins/ + runner consent gate)
+        run: node tests/plugins.test.mjs

@@ -11,6 +11,14 @@ offline and in CI.
 ![Pillar block rendered by the BBB core](docs/img/pillar.png)
 ![Stairs block rendered by the BBB core](docs/img/stairs.png)
 
+> **⛔ AI consent rule for plugins:** An AI must **never** run a plugin
+> unless the local user / requester asked for it or explicitly gave
+> consent. An AI may list, describe and *suggest* plugins freely — but
+> executing one (editor Plugins menu automation, `window.BBBPlugins.run`,
+> `node plugins/run.mjs`, or importing a plugin module) without that
+> consent is not allowed. See [Plugins](#plugins-plugins--ai-consent-rule)
+> and [`plugins/README.md`](plugins/README.md).
+
 ## Why
 
 Blockbench's Bedrock Block format is small and well-specified, but the full
@@ -96,11 +104,53 @@ bbb info <path.geo.json> [--json]
 bbb export <path.geo.json> [--out DIR] [--format-version 1.12.0]  # also writes <name>.voxel.json
 bbb pack <path.geo.json> [--out DIR] [--texture-png tex.png] [--render-method alpha_test]
 bbb render <path.geo.json> [--texture tex.png|tex.ppm] [--out preview.png] [--size N] [--yaw --pitch]
+bbb plugin list [--json]                      # list plugins/ (read-only; see consent rule)
 bbb serve [--bind 127.0.0.1:8080]
 bbb mcp                                      # JSON-RPC tools over stdio
 ```
 
 Exit codes: `0` ok · `1` validation errors · `2` usage/IO errors.
+
+## Plugins (`plugins/`) — AI consent rule
+
+BBB ships clean-room reimplementations of 15 popular Blockbench plugins
+for Bedrock blocks (upstream plugins do not load in BBB; no upstream code
+was copied — licences differ per author, BBB is MIT). Each plugin lives
+in its own folder with the working plugin plus its own README:
+`plugins/<id>/<id>.js` + `plugins/<id>/README.md`. They are supported by
+BBB itself: the editor's **Plugins** menu, `/plugins/...` + `/api/plugins`
+on `bbb serve`, `bbb plugin list`, MCP `bbb_plugin_list`, and the
+headless runner `node plugins/run.mjs` — the same actions everywhere,
+so an AI agent can use every feature programmatically. Full contract:
+[`plugins/README.md`](plugins/README.md).
+
+| Plugin | What it does in BBB |
+|---|---|
+| Minecraft Block Wizard | Guided creation: shape + block properties → complete valid model |
+| Bedrock Block Transformation Preview | Preview/apply move+rotate+scale about a pivot (baked into cubes) |
+| Block Multi-Collision Editor | Generate/merge/clear `collision_boxes` from cubes (BBB034) |
+| Optimize | Remove faces concealed by neighbouring cubes; drop hidden cubes |
+| Plaster | Inset-shrink UV rects to fix texture-edge seams |
+| Repeat It | Repeat cubes/a bone with per-copy offset (+rotation step) |
+| True Mirror | Mirror named cubes across a plane (copy or replace) |
+| Shape Generator | Cylinder/disc/sphere/pyramid/stairs cube shapes |
+| Quick Box-UV Layout | Per-face ↔ box UV conversion (exact-match verified or forced) |
+| Simplify Models | Snap sizes/positions/UVs to a clean grid |
+| Palette Swap | Exact-colour map + HSV family recolour of a texture |
+| Baked Ambient Occlusion | Bake face-direction + corner shading into texture pixels |
+| Let there Be Noise | Seeded, channel-masked texture noise with selection |
+| Texture Stitcher | Stitch textures into an atlas with UV placements |
+| Repeating Textures | Tile texture pixels; wrap model UV origins into texture space |
+
+> **AI consent rule (binding):** An AI must **never** run a plugin unless
+> the local user / requester asked for it or explicitly gave consent.
+> Suggesting plugins — including at the end of a task — is fine; running
+> them unasked is not. This is enforced in code where possible:
+> `plugins/run.mjs run …` requires `--consent`, the editor host
+> `window.BBBPlugins.run(…)` requires `{ consent: true }`, and clicking
+> a Plugins-menu item *is* the local user's consent for that click.
+> `bbb plugin list` / `bbb_plugin_list` / `run.mjs list` are read-only
+> discovery and always allowed.
 
 ## Headless API (`bbb serve`, default `127.0.0.1:8080`)
 
@@ -182,10 +232,11 @@ clean-room) and [Craft Anything](https://github.com/storytold/craft-anything)
 
 ```
 src/            Rust binary: json, model, validate, png (DEFLATE), render, server, mcp, main (CLI)
+plugins/        15 BBB-native Blockbench plugins (one folder each: <id>.js + README.md) + manifest.json + run.mjs runner
 web/            Editor UI (index.html, style.css, app.js) + core.js (shared spec)
 examples/       Ready-to-use .geo.json blocks + generated textures (tools/make_textures.py)
 tools/          preview.mjs shim, gen_examples.mjs, gen_preview.mjs, png.mjs
-tests/          core.test.mjs — spec tests shared with the Rust mirrors
+tests/          core.test.mjs — spec tests shared with the Rust mirrors; plugins.test.mjs — plugin behaviour + manifest/consent/runner tests
 docs/           RESEARCH.md (REA study), ARCHITECTURE.md, img/ renders
 ```
 

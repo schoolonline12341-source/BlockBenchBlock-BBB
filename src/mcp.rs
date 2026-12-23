@@ -11,6 +11,8 @@ use crate::render::{self, RenderOpts};
 use crate::validate;
 use std::io::{BufRead, Write};
 
+const PLUGIN_MANIFEST: &str = include_str!("../plugins/manifest.json");
+
 fn model_from_any(v: &Value) -> Result<model::Model, String> {
     if v.get("minecraft:geometry").is_some() {
         model::import_geometry(v)
@@ -60,10 +62,23 @@ fn tool_schemas() -> Value {
             ("description", Value::Str("Render a PNG preview (base64) of the model. Optional: texture {width,height,data_b64} RGBA, size, yaw, pitch".to_string())),
             ("inputSchema", schema("Render model")),
         ]),
+        json::obj(vec![
+            ("name", Value::Str("bbb_plugin_list".to_string())),
+            ("description", Value::Str("List BBB-native plugins (plugins/) and their actions with params. Read-only discovery: running a plugin is done via the editor Plugins menu or `node plugins/run.mjs run <id> <action> --consent ...`, and an AI must never run one without the local user/requester's consent (plugins/README.md)".to_string())),
+            ("inputSchema", json::obj(vec![
+                ("type", Value::Str("object".to_string())),
+                ("description", Value::Str("No arguments".to_string())),
+                ("properties", json::obj(vec![])),
+            ])),
+        ]),
     ])
 }
 
 fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
+    if name == "bbb_plugin_list" {
+        // Read-only discovery (no model, no plugin execution).
+        return json::parse(PLUGIN_MANIFEST).map_err(|e| format!("embedded plugin manifest does not parse: {}", e));
+    }
     let model_v = args.get("model").ok_or("missing argument \"model\"")?;
     let model = model_from_any(model_v)?;
     match name {
