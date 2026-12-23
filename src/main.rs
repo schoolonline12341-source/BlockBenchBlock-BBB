@@ -22,8 +22,10 @@ USAGE:
   bbb <command> [options]
 
 COMMANDS:
-  new <path.geo.json> [--preset full|slab|pillar|stairs|crate|cross]
-      Write a new Bedrock geometry file from a preset.
+  new <path.geo.json> [--preset full|slab|pillar|stairs|crate|cross] [--project]
+      Write a new Bedrock geometry file from a preset. --project writes a
+      .bbb.json project instead, preserving block props such as the cross
+      preset's alpha_test render method (geometry files cannot store it).
   validate <path.geo.json> [--json]
       Validate a geometry/editor model. Exit 1 on errors.
   info <path.geo.json> [--json]
@@ -31,7 +33,10 @@ COMMANDS:
   export <path.geo.json> [--out DIR] [--format-version 1.12.0] [--namespace NS]
       Write <name>.geo.json, <name>.blocks.json, <name>.block.json, en_US.lang, <name>.voxel.json.
   pack <path.geo.json> [--out DIR] [--texture-png tex.png] [--namespace NS] [--pack-version N]
+      [--render-method opaque|alpha_test|...]
       Write a complete <name>.mcaddon (behavior + resource packs) ready to import.
+      --render-method overrides the material render method (for .geo.json
+      inputs, which cannot store block props).
   render <path.geo.json> [--texture tex.png] [--out preview.png]
          [--size 512] [--yaw 45] [--pitch 35.264]
       Render a textured isometric PNG preview (pure-Rust rasterizer).
@@ -149,11 +154,12 @@ fn cmd_new(args: &[String]) -> i32 {
     let path = match positional(args, &["--preset"]) {
         Some(p) => p.to_string(),
         None => {
-            eprintln!("usage: bbb new <path.geo.json> [--preset NAME]");
+            eprintln!("usage: bbb new <path.geo.json> [--preset NAME] [--project]");
             return 2;
         }
     };
     let preset_name = flag(args, "--preset").unwrap_or("full");
+    let project = args.iter().any(|a| a == "--project");
     let m = match model::preset(preset_name) {
         Some(m) => m,
         None => {
@@ -165,10 +171,24 @@ fn cmd_new(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let text = json::stringify(&model::export_geometry(&m, None), true) + "\n";
+    // A .geo.json cannot store block props: the cross preset's alpha_test
+    // render method (like recipe/collision settings) only survives in a
+    // .bbb.json project file. Default stays .geo.json for compatibility.
+    let text = if project {
+        json::stringify(&model::make_project(&m, None, 1.0), true) + "\n"
+    } else {
+        json::stringify(&model::export_geometry(&m, None), true) + "\n"
+    };
     match std::fs::write(&path, text) {
         Ok(()) => {
             println!("created {} from preset \"{}\" ({})", path, preset_name, m.identifier);
+            if !project && m.block_props.render_method != "opaque" {
+                println!(
+                    "note: .geo.json cannot store render_method \"{}\"; \
+                     use --project here or `bbb pack --render-method {}`",
+                    m.block_props.render_method, m.block_props.render_method
+                );
+            }
             0
         }
         Err(e) => {
@@ -402,21 +422,42 @@ fn load_ppm(bytes: &[u8]) -> Result<png::Image, String> {
     Ok(png::Image { width: w, height: h, data })
 }
 
+/// Apply a `--render-method` CLI override (for .geo.json inputs, which
+/// cannot store block props — e.g. the cross preset's alpha_test).
+fn apply_render_method(m: &mut model::Model, v: &str) -> Result<(), String> {
+    if model::RENDER_METHODS.contains(&v) {
+        m.block_props.render_method = v.to_string();
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid render method \"{}\" (try: {})",
+            v,
+            model::RENDER_METHODS.join(", ")
+        ))
+    }
+}
+
 fn cmd_pack(args: &[String]) -> i32 {
-    let path = match positional(args, &["--out", "--namespace", "--texture", "--texture-png", "--pack-version", "--sound", "--display-name"]) {
+    let path = match positional(args, &["--out", "--namespace", "--texture", "--texture-png", "--pack-version", "--sound", "--display-name", "--render-method"]) {
         Some(p) => p.to_string(),
         None => {
-            eprintln!("usage: bbb pack <path.geo.json> [--out DIR] [--texture-png PATH] [--namespace NS] [--pack-version N]");
+            eprintln!("usage: bbb pack <path.geo.json> [--out DIR] [--texture-png PATH] [--namespace NS] [--pack-version N] [--render-method M]");
             return 2;
         }
     };
-    let m = match load_model(&path) {
+    let mut m = match load_model(&path) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("bbb pack: {}", e);
             return 2;
         }
     };
+    if let Some(rm) = flag(args, "--render-method") {
+        if let Err(e) = apply_render_method(&mut m, rm) {
+            eprintln!("bbb pack: {}", e);
+            return 2;
+        }
+    }
     let issues = validate::validate(&m);
     if validate::has_errors(&issues) {
         for i in issues.iter().filter(|i| i.level == "error") {
@@ -510,5 +551,43 @@ fn cmd_render(args: &[String]) -> i32 {
             eprintln!("bbb render: cannot write {}: {}", out, e);
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_method_override_for_geo_inputs() {
+        // `bbb new --preset cross` writes a .geo.json; importing it loses
+        // the preset's alpha_test (geometry files cannot store block
+        // props) — the pack --render-method override restores it.
+        let geo_preset = model::preset("cross").unwrap();
+        let geo_text = json::stringify(&model::export_geometry(&geo_preset, None), true);
+        let imported = model::import_geometry(&json::parse(&geo_text).unwrap()).unwrap();
+        assert_eq!(imported.block_props.render_method, "opaque");
+
+        let mut m = imported;
+        apply_render_method(&mut m, "alpha_test").unwrap();
+        assert_eq!(m.block_props.render_method, "alpha_test");
+        let (_, blockdef, _, _) = model::export_snippets(&m, None, None, None, None).unwrap();
+        let star = blockdef
+            .get("minecraft:block")
+            .unwrap()
+            .get("components")
+            .unwrap()
+            .get("minecraft:material_instances")
+            .unwrap()
+            .get("*")
+            .unwrap();
+        assert_eq!(star.get("render_method").and_then(|v| v.as_str()), Some("alpha_test"));
+
+        assert!(apply_render_method(&mut m, "sparkly").is_err());
+
+        // The project route preserves it without any override.
+        let proj = model::make_project(&geo_preset, None, 1.0);
+        let (back, _, _) = model::import_project(&proj).unwrap();
+        assert_eq!(back.block_props.render_method, "alpha_test");
     }
 }

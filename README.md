@@ -90,10 +90,11 @@ drag-and-drop or the Import button. Shortcuts: `Del` delete, `Ctrl+D` duplicate,
 ## CLI (`bbb`)
 
 ```
-bbb new <path.geo.json> [--preset full|slab|pillar|stairs|crate|cross]
+bbb new <path.geo.json> [--preset full|slab|pillar|stairs|crate|cross] [--project]
 bbb validate <path.geo.json> [--json]        # exit 1 on errors
 bbb info <path.geo.json> [--json]
 bbb export <path.geo.json> [--out DIR] [--format-version 1.12.0]  # also writes <name>.voxel.json
+bbb pack <path.geo.json> [--out DIR] [--texture-png tex.png] [--render-method alpha_test]
 bbb render <path.geo.json> [--texture tex.png|tex.ppm] [--out preview.png] [--size N] [--yaw --pitch]
 bbb serve [--bind 127.0.0.1:8080]
 bbb mcp                                      # JSON-RPC tools over stdio
