@@ -100,7 +100,12 @@ const PROP_FIELDS = [
   'sound', 'placement_rotation', 'placement_rotation_offset',
 ];
 
+const RENDER_METHODS = ['opaque', 'alpha_test', 'alpha_test_single_sided', 'blend', 'double_sided', 'blend_to_opaque', 'alpha_test_single_sided_to_opaque'];
+
 function applyProps(model, params, report) {
+  if (params.render_method !== undefined && !RENDER_METHODS.includes(params.render_method)) {
+    throw new Error(`invalid render_method "${params.render_method}" (try: ${RENDER_METHODS.join(', ')})`);
+  }
   const p = model.block_props || (model.block_props = {});
   for (const f of PROP_FIELDS) {
     if (params[f] !== undefined) { p[f] = params[f]; report.propsSet.push(f); }

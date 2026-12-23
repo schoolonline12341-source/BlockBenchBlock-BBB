@@ -103,6 +103,10 @@ export default {
           throw new Error(`unknown shape "${p.shape}" (try: cylinder, disc, sphere, pyramid, stairs)`);
         }
         if (!(p.radius > 0) || !(p.height > 0) || !(p.step > 0)) throw new Error('radius, height and step must be > 0');
+        if (p.radius > 14) throw new Error('radius must be <= 14 (a Bedrock block is 16 units across; larger radii only produce BBB021/BBB024 envelope warnings)');
+        if (p.height > 30) throw new Error('height must be <= 30 (Blockbench Bedrock Block size limit, BBB021)');
+        if (!(p.thickness > 0) || p.thickness > 16) throw new Error('thickness must be in (0, 16]');
+        if (!Number.isInteger(p.segments) || p.segments < 3 || p.segments > 64) throw new Error('segments must be an integer in 3..64');
         if (!Array.isArray(p.center) || p.center.length !== 3) throw new Error('center must be [x,y,z]');
         const cubes = shapeCubes(p);
         if (!cubes.length) throw new Error('shape produced no cubes (check radius/height/step)');
