@@ -560,6 +560,20 @@ ok('pack rejects a non-PNG texture instead of embedding it verbatim', () => {
   assert.ok(packs.rp.some(([n]) => n === 'textures/blocks/slab_block.png'));
 });
 
+ok('left panel layout: Model section is not squeezed out by the tree/block panels', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const css = readFileSync(join(root, 'web', 'style.css'), 'utf8');
+  // The outliner tree must be shrinkable and the two .props sections must
+  // share the remaining height with min-height:0 (previously .tree was
+  // flex:none and .props shrank by content size, hiding the Format field
+  // behind the Model panel's scroll).
+  const tree = css.match(/\.tree\s*\{[^}]*\}/)[0];
+  assert.ok(!/flex:\s*none/.test(tree), `.tree must shrink: ${tree}`);
+  const props = css.match(/\.props\s*\{[^}]*\}/)[0];
+  assert.match(props, /flex:\s*1\s+1\s+0/);
+  assert.match(props, /min-height:\s*0/);
+});
+
 ok('on load, menus and drop hint are hidden ([hidden] beats display rules)', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const css = readFileSync(join(root, 'web', 'style.css'), 'utf8');
