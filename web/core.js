@@ -349,23 +349,34 @@ export function collectFaces(model) {
   return out;
 }
 
+export function cubeBounds(model, bone, cube) {
+  const eo = effectiveOrigin(cube);
+  const es = effectiveSize(cube);
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const face of FACES) {
+    for (const p of faceCorners(eo, es, face)) {
+      const q = cubePoint(model, bone, cube, p);
+      for (let i = 0; i < 3; i++) {
+        if (q[i] < min[i]) min[i] = q[i];
+        if (q[i] > max[i]) max[i] = q[i];
+      }
+    }
+  }
+  return { min, max };
+}
+
 export function computeBounds(model) {
   let min = [Infinity, Infinity, Infinity];
   let max = [-Infinity, -Infinity, -Infinity];
   let found = false;
   for (const bone of model.bones) {
     for (const cube of bone.cubes || []) {
-      const eo = effectiveOrigin(cube);
-      const es = effectiveSize(cube);
-      for (const face of FACES) {
-        for (const p of faceCorners(eo, es, face)) {
-          const q = cubePoint(model, bone, cube, p);
-          found = true;
-          for (let i = 0; i < 3; i++) {
-            if (q[i] < min[i]) min[i] = q[i];
-            if (q[i] > max[i]) max[i] = q[i];
-          }
-        }
+      const b = cubeBounds(model, bone, cube);
+      found = true;
+      for (let i = 0; i < 3; i++) {
+        if (b.min[i] < min[i]) min[i] = b.min[i];
+        if (b.max[i] > max[i]) max[i] = b.max[i];
       }
     }
   }
@@ -577,17 +588,21 @@ export function validateModel(model) {
     if (outside.length) {
       warn('BBB024', `model extends outside the oversized-block envelope (x/z -22..22, y -14..30): ${outside.join('; ')}`, '$.bones');
     }
-    // Microsoft oversized custom blocks rule 3: at least 1 unit of the
-    // model on each axis must lie inside the base 16x16x16 block
-    // (x/z -8..8, y 0..16 in file coordinates).
+    // Microsoft oversized custom blocks rule 3: at least 1 unit on each
+    // axis must lie inside the base 16x16x16 block (x/z -8..8, y 0..16),
+    // and at least one single cube must achieve that (the whole-model
+    // AABB would let two cubes on opposite sides of an empty centre pass).
     const baseMin = [-8, 0, -8], baseMax = [8, 16, 8];
-    const short = [];
-    for (let i = 0; i < 3; i++) {
-      const overlap = Math.min(max[i], baseMax[i]) - Math.max(min[i], baseMin[i]);
-      if (overlap < 1) short.push(`${axisNames[i]} overlap ${+Math.max(0, overlap).toFixed(1)}`);
+    let anchored = false;
+    for (const bone of model.bones) {
+      for (const cube of bone.cubes || []) {
+        const b = cubeBounds(model, bone, cube);
+        const okAxis = [0, 1, 2].every((i) => Math.min(b.max[i], baseMax[i]) - Math.max(b.min[i], baseMin[i]) >= 1);
+        if (okAxis) anchored = true;
+      }
     }
-    if (short.length) {
-      warn('BBB025', `model has less than 1 unit inside the base 16x16x16 block (${short.join(', ')}); Microsoft requires at least 1 unit inside on every axis`, '$.bones');
+    if (!anchored) {
+      warn('BBB025', 'no cube has at least 1 unit inside the base 16x16x16 block on every axis; Microsoft requires at least 1 unit inside on every axis', '$.bones');
     }
     // Visible bounds, using Blockbench's calculateVisibleBox maths
     // (bounds shifted by +8, as in upstream).

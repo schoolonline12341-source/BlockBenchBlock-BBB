@@ -258,6 +258,19 @@ ok('BBB025: at least 1 unit inside the base block on every axis', () => {
   assert.ok(codes.includes('BBB025'), codes.join(','));
   assert.ok(!codes.includes('BBB024'), codes.join(','));
   assert.ok(!codes.includes('BBB021'), codes.join(','));
+  // two cubes on opposite sides of an empty centre: the whole-model AABB
+  // overlaps the base block, but no single cube does -> BBB025 (span and
+  // envelope are fine here: span 28, x -14..14)
+  const split = makeModel({ bones: [makeBone({ cubes: [
+    makeCube({ origin: [-14, 0, -8], size: [5, 16, 16] }),
+    makeCube({ origin: [9, 0, -8], size: [5, 16, 16] }),
+  ] })] });
+  const splitCodes = validateModel(split).map((i) => i.code);
+  assert.ok(splitCodes.includes('BBB025'), splitCodes.join(','));
+  assert.ok(!splitCodes.includes('BBB021'), splitCodes.join(','));
+  // adding one anchored cube satisfies the rule
+  split.bones[0].cubes.push(makeCube({ origin: [-1, 0, -1], size: [2, 2, 2] }));
+  assert.ok(!validateModel(split).some((i) => i.code === 'BBB025'));
 });
 
 ok('export uses the model namespace (default bbb), never minecraft:', () => {

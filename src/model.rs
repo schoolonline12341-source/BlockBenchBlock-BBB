@@ -382,6 +382,27 @@ pub fn collect_faces(model: &Model) -> Vec<FaceInstance> {
     out
 }
 
+pub fn cube_bounds(model: &Model, bone: &Bone, cube: &Cube) -> (Vec3, Vec3) {
+    let eo = effective_origin(cube);
+    let es = effective_size(cube);
+    let mut min: Vec3 = [f64::INFINITY; 3];
+    let mut max: Vec3 = [f64::NEG_INFINITY; 3];
+    for face in 0..6 {
+        for p in face_corners(eo, es, face) {
+            let q = cube_point(model, bone, cube, p);
+            for i in 0..3 {
+                if q[i] < min[i] {
+                    min[i] = q[i];
+                }
+                if q[i] > max[i] {
+                    max[i] = q[i];
+                }
+            }
+        }
+    }
+    (min, max)
+}
+
 pub fn compute_bounds(model: &Model) -> Option<(Vec3, Vec3)> {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
@@ -1767,6 +1788,28 @@ mod tests {
         assert!(issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
         assert!(!issues.iter().any(|i| i.code == "BBB024"), "{:?}", issues);
         assert!(!issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+        // two cubes either side of an empty centre: combined AABB overlaps
+        // the base block, but no single cube does -> BBB025
+        let mut m2 = preset("full").unwrap();
+        m2.bones[0].cubes.clear();
+        let mut a = Cube::default();
+        a.origin = [-14.0, 0.0, -8.0];
+        a.size = [5.0, 16.0, 16.0];
+        let mut b = Cube::default();
+        b.origin = [9.0, 0.0, -8.0];
+        b.size = [5.0, 16.0, 16.0];
+        m2.bones[0].cubes.push(a);
+        m2.bones[0].cubes.push(b);
+        let issues = crate::validate::validate(&m2);
+        assert!(issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+        // one anchored cube satisfies the rule
+        let mut c = Cube::default();
+        c.origin = [-1.0, 0.0, -1.0];
+        c.size = [2.0, 2.0, 2.0];
+        m2.bones[0].cubes.push(c);
+        let issues = crate::validate::validate(&m2);
+        assert!(!issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
     }
 
     #[test]

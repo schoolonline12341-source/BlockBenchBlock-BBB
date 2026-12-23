@@ -360,25 +360,24 @@ pub fn validate(model: &Model) -> Vec<Issue> {
                 &mut issues,
             );
         }
-        // Microsoft oversized custom blocks rule 3: at least 1 unit of the
-        // model on each axis must lie inside the base 16x16x16 block
-        // (x/z -8..8, y 0..16 in file coordinates).
+        // Microsoft oversized custom blocks rule 3: at least 1 unit on
+        // each axis inside the base 16x16x16 block (x/z -8..8, y 0..16),
+        // achieved by at least one single cube.
         let base_min = [-8.0, 0.0, -8.0];
         let base_max = [8.0, 16.0, 8.0];
-        let mut short: Vec<String> = Vec::new();
-        for i in 0..3 {
-            let overlap = max[i].min(base_max[i]) - min[i].max(base_min[i]);
-            if overlap < 1.0 {
-                short.push(format!("{} overlap {:.1}", axis_names[i], overlap.max(0.0)));
+        let mut anchored = false;
+        for bone in &model.bones {
+            for cube in &bone.cubes {
+                let (cmin, cmax) = crate::model::cube_bounds(model, bone, cube);
+                if (0..3).all(|i| cmax[i].min(base_max[i]) - cmin[i].max(base_min[i]) >= 1.0) {
+                    anchored = true;
+                }
             }
         }
-        if !short.is_empty() {
+        if !anchored {
             warn(
                 "BBB025",
-                format!(
-                    "model has less than 1 unit inside the base 16x16x16 block ({}); Microsoft requires at least 1 unit inside on every axis",
-                    short.join(", ")
-                ),
+                "no cube has at least 1 unit inside the base 16x16x16 block on every axis; Microsoft requires at least 1 unit inside on every axis".to_string(),
                 "$.bones".to_string(),
                 &mut issues,
             );
