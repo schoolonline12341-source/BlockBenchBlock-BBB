@@ -313,7 +313,13 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                 "/api/normalize" => {
                     // Round-trip through Bedrock export+import for a canonical model.
                     let geo = model::export_geometry(&model_v, None);
-                    match model::import_geometry(&geo) {
+                    let mut normalized = match model::import_geometry(&geo) {
+                        Ok(m) => m,
+                        Err(e) => return respond_error(stream, 400, &e),
+                    };
+                    normalized.namespace = model_v.namespace.clone();
+                    normalized.block_props = model_v.block_props.clone();
+                    match Ok(normalized) {
                         Ok(norm) => respond_json(
                             stream,
                             200,

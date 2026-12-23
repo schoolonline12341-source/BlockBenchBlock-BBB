@@ -80,11 +80,38 @@ export function makeBone(over = {}) {
   };
 }
 
+export function defaultBlockProps(over = {}) {
+  return {
+    category: 'construction', // menu_category category; 'none' hides from inventory
+    group: '', // menu_category group (lang key); '' = standalone
+    hidden_in_commands: false,
+    display_name: '', // '' = derive from the block name
+    render_method: 'opaque',
+    ambient_occlusion: true,
+    face_dimming: false,
+    destroy_time: null, // seconds_to_destroy; null = omit component
+    explosion_resistance: null,
+    light_emission: null, // int 0..15; null = omit
+    light_dampening: null, // int 0..15; null = omit
+    friction: null,
+    map_color: '', // '#RRGGBB'; '' = omit
+    flammable: false,
+    flammable_catch: 50,
+    flammable_destroy: 0,
+    sound: 'stone', // blocks.json sound group
+    placement_rotation: false,
+    recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full' },
+    ...over,
+    recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', ...(over.recipe || {}) },
+  };
+}
+
 export function makeModel(over = {}) {
   return {
     format_version: over.format_version || '1.12.0',
     identifier: over.identifier || 'geometry.custom_block',
     namespace: over.namespace || 'bbb',
+    block_props: defaultBlockProps(over.block_props || {}),
     texture_width: over.texture_width || 16,
     texture_height: over.texture_height || 16,
     visible_bounds_width: over.visible_bounds_width ?? 2,
@@ -385,6 +412,10 @@ export function validateModel(model) {
   const blockNs = model.namespace ?? 'bbb';
   if (blockNs === 'minecraft' || !/^[a-z][a-z0-9_]*$/.test(blockNs)) {
     err('BBB026', `namespace "${blockNs}" is invalid for a custom block (use e.g. "bbb"; "minecraft" is reserved for vanilla blocks)`, '$.namespace');
+  }
+  const category = model.block_props?.category ?? 'construction';
+  if (!['construction', 'nature', 'equipment', 'items', 'none'].includes(category)) {
+    err('BBB027', `block menu category "${category}" is invalid (construction, nature, equipment, items or none)`, '$.block_props.category');
   }
   if (!['1.12.0', '1.14.0', '1.16.0'].includes(model.format_version)) {
     warn('BBB002', `format_version "${model.format_version}" is not a known Bedrock geometry version (1.12.0 recommended for blocks)`, '$.format_version');
@@ -705,6 +736,17 @@ export function exportSnippets(model, opts = {}) {
   const identifier = `${namespace}:${short}`;
   const textureName = opts.texture || short;
   const sound = opts.sound || 'stone';
+  const props = model.block_props || {};
+  const description = { identifier };
+  {
+    const category = props.category ?? 'construction';
+    if (category && category !== 'none') {
+      const menu = { category };
+      if (props.group) menu.group = props.group;
+      if (props.hidden_in_commands) menu.is_hidden_in_commands = true;
+      description.menu_category = menu;
+    }
+  }
   const box = blockBox(model);
   const voxel_shape = {
     'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
@@ -719,7 +761,7 @@ export function exportSnippets(model, opts = {}) {
     block_definition: {
       'format_version': '1.21.50',
       'minecraft:block': {
-        description: { identifier },
+        description,
         components: {
           'minecraft:geometry': { identifier: model.identifier },
           'minecraft:material_instances': {

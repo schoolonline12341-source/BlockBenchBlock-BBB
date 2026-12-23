@@ -94,6 +94,65 @@ pub struct Bone {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+
+/// Block-behaviour properties written into the exported block definition
+/// (menu category, material instances, mining/light components, recipe).
+/// Editor/project-level state: not part of the .geo.json geometry file.
+#[derive(Clone, Debug)]
+pub struct BlockProps {
+    pub category: String,
+    pub group: String,
+    pub hidden_in_commands: bool,
+    pub display_name: String,
+    pub render_method: String,
+    pub ambient_occlusion: bool,
+    pub face_dimming: bool,
+    pub destroy_time: Option<f64>,
+    pub explosion_resistance: Option<f64>,
+    pub light_emission: Option<f64>,
+    pub light_dampening: Option<f64>,
+    pub friction: Option<f64>,
+    pub map_color: String,
+    pub flammable: bool,
+    pub flammable_catch: f64,
+    pub flammable_destroy: f64,
+    pub sound: String,
+    pub placement_rotation: bool,
+    pub recipe_enabled: bool,
+    pub recipe_ingredient: String,
+    pub recipe_count: f64,
+    pub recipe_shape: String,
+}
+
+impl Default for BlockProps {
+    fn default() -> Self {
+        BlockProps {
+            category: "construction".to_string(),
+            group: String::new(),
+            hidden_in_commands: false,
+            display_name: String::new(),
+            render_method: "opaque".to_string(),
+            ambient_occlusion: true,
+            face_dimming: false,
+            destroy_time: None,
+            explosion_resistance: None,
+            light_emission: None,
+            light_dampening: None,
+            friction: None,
+            map_color: String::new(),
+            flammable: false,
+            flammable_catch: 50.0,
+            flammable_destroy: 0.0,
+            sound: "stone".to_string(),
+            placement_rotation: false,
+            recipe_enabled: false,
+            recipe_ingredient: "minecraft:stone".to_string(),
+            recipe_count: 1.0,
+            recipe_shape: "full".to_string(),
+        }
+    }
+}
+
 pub struct Model {
     pub format_version: String,
     pub identifier: String,
@@ -104,6 +163,7 @@ pub struct Model {
     pub visible_bounds_height: f64,
     pub visible_bounds_offset: Vec3,
     pub bones: Vec<Bone>,
+    pub block_props: BlockProps,
 }
 
 impl Default for Model {
@@ -117,6 +177,7 @@ impl Default for Model {
             visible_bounds_width: 2.0,
             visible_bounds_height: 2.5,
             visible_bounds_offset: [0.0, 0.75, 0.0],
+            block_props: BlockProps::default(),
             bones: vec![Bone {
                 name: "bb_main".to_string(),
                 parent: None,
@@ -396,6 +457,7 @@ fn base(identifier: &str, bones: Vec<Bone>) -> Model {
         visible_bounds_width: 2.0,
         visible_bounds_height: 2.5,
         visible_bounds_offset: [0.0, 0.75, 0.0],
+        block_props: BlockProps::default(),
         bones,
     }
 }
@@ -546,6 +608,33 @@ pub fn from_editor_value(v: &Value) -> Model {
     m.visible_bounds_width = get_num(v.get("visible_bounds_width").unwrap_or(&Value::Null), 2.0);
     m.visible_bounds_height = get_num(v.get("visible_bounds_height").unwrap_or(&Value::Null), 2.0);
     m.visible_bounds_offset = get_vec3(v.get("visible_bounds_offset"), [0.0, 0.0, 0.0]);
+    if let Some(bp) = v.get("block_props") {
+        let p = &mut m.block_props;
+        p.category = get_str(bp.get("category"), &p.category.clone());
+        p.group = get_str(bp.get("group"), "");
+        p.hidden_in_commands = bp.get("hidden_in_commands").and_then(|x| x.as_bool()).unwrap_or(false);
+        p.display_name = get_str(bp.get("display_name"), "");
+        p.render_method = get_str(bp.get("render_method"), "opaque");
+        p.ambient_occlusion = bp.get("ambient_occlusion").and_then(|x| x.as_bool()).unwrap_or(true);
+        p.face_dimming = bp.get("face_dimming").and_then(|x| x.as_bool()).unwrap_or(false);
+        p.destroy_time = bp.get("destroy_time").and_then(|x| x.as_num()).filter(|n| n.is_finite());
+        p.explosion_resistance = bp.get("explosion_resistance").and_then(|x| x.as_num()).filter(|n| n.is_finite());
+        p.light_emission = bp.get("light_emission").and_then(|x| x.as_num()).filter(|n| n.is_finite());
+        p.light_dampening = bp.get("light_dampening").and_then(|x| x.as_num()).filter(|n| n.is_finite());
+        p.friction = bp.get("friction").and_then(|x| x.as_num()).filter(|n| n.is_finite());
+        p.map_color = get_str(bp.get("map_color"), "");
+        p.flammable = bp.get("flammable").and_then(|x| x.as_bool()).unwrap_or(false);
+        p.flammable_catch = get_num(bp.get("flammable_catch").unwrap_or(&Value::Null), 50.0);
+        p.flammable_destroy = get_num(bp.get("flammable_destroy").unwrap_or(&Value::Null), 0.0);
+        p.sound = get_str(bp.get("sound"), "stone");
+        p.placement_rotation = bp.get("placement_rotation").and_then(|x| x.as_bool()).unwrap_or(false);
+        if let Some(r) = bp.get("recipe") {
+            p.recipe_enabled = r.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false);
+            p.recipe_ingredient = get_str(r.get("ingredient"), "minecraft:stone");
+            p.recipe_count = get_num(r.get("count").unwrap_or(&Value::Null), 1.0);
+            p.recipe_shape = get_str(r.get("shape"), "full");
+        }
+    }
     m.bones = Vec::new();
     if let Some(bones) = v.get("bones").and_then(|x| x.as_arr()) {
         for (bi, b) in bones.iter().enumerate() {
@@ -676,7 +765,43 @@ pub fn to_editor_value(m: &Model) -> Value {
         ("visible_bounds_width", Value::Num(m.visible_bounds_width)),
         ("visible_bounds_height", Value::Num(m.visible_bounds_height)),
         ("visible_bounds_offset", json::num_vec(m.visible_bounds_offset)),
+        ("namespace", Value::Str(m.namespace.clone())),
+        ("block_props", block_props_to_editor_value(&m.block_props)),
         ("bones", Value::Arr(bones)),
+    ])
+}
+
+/// Serialize BlockProps for the editor JSON shape (mirrors the JS model).
+pub fn block_props_to_editor_value(p: &BlockProps) -> Value {
+    let opt = |v: Option<f64>| v.map(Value::Num).unwrap_or(Value::Null);
+    json::obj(vec![
+        ("category", Value::Str(p.category.clone())),
+        ("group", Value::Str(p.group.clone())),
+        ("hidden_in_commands", Value::Bool(p.hidden_in_commands)),
+        ("display_name", Value::Str(p.display_name.clone())),
+        ("render_method", Value::Str(p.render_method.clone())),
+        ("ambient_occlusion", Value::Bool(p.ambient_occlusion)),
+        ("face_dimming", Value::Bool(p.face_dimming)),
+        ("destroy_time", opt(p.destroy_time)),
+        ("explosion_resistance", opt(p.explosion_resistance)),
+        ("light_emission", opt(p.light_emission)),
+        ("light_dampening", opt(p.light_dampening)),
+        ("friction", opt(p.friction)),
+        ("map_color", Value::Str(p.map_color.clone())),
+        ("flammable", Value::Bool(p.flammable)),
+        ("flammable_catch", Value::Num(p.flammable_catch)),
+        ("flammable_destroy", Value::Num(p.flammable_destroy)),
+        ("sound", Value::Str(p.sound.clone())),
+        ("placement_rotation", Value::Bool(p.placement_rotation)),
+        (
+            "recipe",
+            json::obj(vec![
+                ("enabled", Value::Bool(p.recipe_enabled)),
+                ("ingredient", Value::Str(p.recipe_ingredient.clone())),
+                ("count", Value::Num(p.recipe_count)),
+                ("shape", Value::Str(p.recipe_shape.clone())),
+            ]),
+        ),
     ])
 }
 
@@ -970,6 +1095,20 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             ("sound", Value::Str(snd)),
         ]),
     )]);
+    let mut description_fields: Vec<(&str, Value)> = vec![("identifier", Value::Str(identifier.clone()))];
+    {
+        let p = &m.block_props;
+        if !p.category.is_empty() && p.category != "none" {
+            let mut menu: Vec<(&str, Value)> = vec![("category", Value::Str(p.category.clone()))];
+            if !p.group.is_empty() {
+                menu.push(("group", Value::Str(p.group.clone())));
+            }
+            if p.hidden_in_commands {
+                menu.push(("is_hidden_in_commands", Value::Bool(true)));
+            }
+            description_fields.push(("menu_category", json::obj(menu)));
+        }
+    }
     let (box_origin, box_size) = block_box(m);
     let block_def = json::obj(vec![
         ("format_version", Value::Str("1.21.50".to_string())),
@@ -978,7 +1117,7 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             json::obj(vec![
                 (
                     "description",
-                    json::obj(vec![("identifier", Value::Str(identifier.clone()))]),
+                    json::obj(description_fields),
                 ),
                 (
                     "components",
@@ -1209,6 +1348,34 @@ mod tests {
         bad.namespace = "minecraft".to_string();
         let issues = crate::validate::validate(&bad);
         assert!(issues.iter().any(|i| i.code == "BBB026" && i.level == "error"), "{:?}", issues);
+    }
+
+    #[test]
+    fn export_snippets_menu_category() {
+        let m = preset("slab").unwrap();
+        let (_, blockdef, _, _) = export_snippets(&m, None, None, None, None).unwrap();
+        let desc = blockdef.get("minecraft:block").unwrap().get("description").unwrap();
+        let menu = desc.get("menu_category").unwrap();
+        assert_eq!(menu.get("category").and_then(|v| v.as_str()), Some("construction"));
+        let mut m2 = preset("slab").unwrap();
+        m2.block_props.category = "equipment".to_string();
+        m2.block_props.group = "bbb:item_group.custom".to_string();
+        m2.block_props.hidden_in_commands = true;
+        let (_, blockdef2, _, _) = export_snippets(&m2, None, None, None, None).unwrap();
+        let desc2 = blockdef2.get("minecraft:block").unwrap().get("description").unwrap();
+        let menu2 = desc2.get("menu_category").unwrap();
+        assert_eq!(menu2.get("category").and_then(|v| v.as_str()), Some("equipment"));
+        assert_eq!(menu2.get("group").and_then(|v| v.as_str()), Some("bbb:item_group.custom"));
+        assert_eq!(menu2.get("is_hidden_in_commands").and_then(|v| v.as_bool()), Some(true));
+        let mut m3 = preset("slab").unwrap();
+        m3.block_props.category = "none".to_string();
+        let (_, blockdef3, _, _) = export_snippets(&m3, None, None, None, None).unwrap();
+        let desc3 = blockdef3.get("minecraft:block").unwrap().get("description").unwrap();
+        assert!(desc3.get("menu_category").is_none());
+        let mut bad = preset("slab").unwrap();
+        bad.block_props.category = "bogus".to_string();
+        let issues = crate::validate::validate(&bad);
+        assert!(issues.iter().any(|i| i.code == "BBB027" && i.level == "error"), "{:?}", issues);
     }
 
     fn canonical(v: &Value) -> Value {

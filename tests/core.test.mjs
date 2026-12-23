@@ -251,6 +251,22 @@ ok('export uses the model namespace (default bbb), never minecraft:', () => {
   assert.ok(validateModel(bad).some((i) => i.code === 'BBB026' && i.level === 'error'));
 });
 
+ok('menu_category: default construction; none hides; group/hidden emitted', () => {
+  const desc = (s) => s.block_definition['minecraft:block'].description;
+  assert.deepEqual(desc(exportSnippets(PRESETS.slab())).menu_category, { category: 'construction' });
+  const equip = PRESETS.slab();
+  equip.block_props.category = 'equipment';
+  equip.block_props.group = 'bbb:item_group.custom';
+  equip.block_props.hidden_in_commands = true;
+  assert.deepEqual(desc(exportSnippets(equip)).menu_category, { category: 'equipment', group: 'bbb:item_group.custom', is_hidden_in_commands: true });
+  const hidden = PRESETS.slab();
+  hidden.block_props.category = 'none';
+  assert.equal(desc(exportSnippets(hidden)).menu_category, undefined);
+  const bad = PRESETS.slab();
+  bad.block_props.category = 'bogus';
+  assert.ok(validateModel(bad).some((i) => i.code === 'BBB027' && i.level === 'error'));
+});
+
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const files = readdirSync(join(root, 'examples')).filter((f) => f.endsWith('.geo.json')).sort();

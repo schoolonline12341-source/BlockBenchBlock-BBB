@@ -107,7 +107,13 @@ async function handleApi(req, res, path) {
   // Normalize like the Rust server (from_editor_value): fill defaults/names
   // via an export->import round-trip, falling back to the raw model.
   let model = payload.model;
-  try { model = importGeometry(exportGeometry(payload.model, payload.format_version)); } catch { /* keep raw */ }
+  try {
+    const raw = model;
+    model = importGeometry(exportGeometry(payload.model, payload.format_version));
+    // namespace/block_props are editor-level state, not geometry-file fields:
+    if (raw.namespace) model.namespace = raw.namespace;
+    if (raw.block_props) model.block_props = { ...model.block_props, ...raw.block_props, recipe: { ...model.block_props.recipe, ...(raw.block_props.recipe || {}) } };
+  } catch { /* keep raw */ }
   try {
     if (path === '/api/validate') return sendJson(res, 200, { issues: validateModel(model), summary: modelSummary(model) });
     if (path === '/api/export') {

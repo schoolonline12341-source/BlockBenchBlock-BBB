@@ -620,6 +620,41 @@ function renderModelProps() {
   vbRow.appendChild(vbWrap);
   wrap.appendChild(vbRow);
   updateTextureMeta();
+  renderBlockProps();
+}
+
+function selectRow(label, options, value, onChange) {
+  const row = document.createElement('div');
+  row.className = 'prop-row';
+  row.innerHTML = '<label></label>';
+  row.querySelector('label').textContent = label;
+  const sel = document.createElement('select');
+  sel.innerHTML = options.map((o) => `<option value="${o}" ${o === value ? 'selected' : ''}>${o}</option>`).join('');
+  sel.onchange = () => onChange(sel.value);
+  row.appendChild(sel);
+  return row;
+}
+
+function checkRow(label, value, onChange) {
+  const row = document.createElement('div');
+  row.className = 'prop-row';
+  const lab = document.createElement('label'); lab.textContent = label;
+  const input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!value;
+  input.addEventListener('change', () => onChange(input.checked));
+  row.appendChild(lab); row.appendChild(input);
+  return row;
+}
+
+function renderBlockProps() {
+  const wrap = $('#block-props');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const m = state.model;
+  const p = (m.block_props = m.block_props || {});
+  const changed = () => { validateSoon(); };
+  wrap.appendChild(selectRow('Inventory category', ['construction', 'nature', 'equipment', 'items', 'none'], p.category || 'construction', (v) => { p.category = v; changed(); }));
+  wrap.appendChild(textRow('Inventory group', p.group || '', (v) => { p.group = v; }));
+  wrap.appendChild(checkRow('Hidden in commands', p.hidden_in_commands, (v) => { p.hidden_in_commands = v; changed(); }));
 }
 
 // -------------------------------------------------------------- validation -

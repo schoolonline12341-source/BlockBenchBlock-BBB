@@ -65,6 +65,15 @@ pub fn validate(model: &Model) -> Vec<Issue> {
             );
         }
     }
+    if !matches!(model.block_props.category.as_str(), "construction" | "nature" | "equipment" | "items" | "none") {
+        err(
+            "BBB027",
+            format!("block menu category \"{}\" is invalid (construction, nature, equipment, items or none)", model.block_props.category),
+            "$.block_props.category".to_string(),
+            &mut issues,
+        );
+    }
+
     if !["1.12.0", "1.14.0", "1.16.0"].contains(&model.format_version.as_str()) {
         warn(
             "BBB002",
