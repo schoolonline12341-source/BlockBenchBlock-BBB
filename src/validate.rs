@@ -36,10 +36,10 @@ fn valid_identifier(id: &str) -> bool {
 
 pub fn validate(model: &Model) -> Vec<Issue> {
     let mut issues: Vec<Issue> = Vec::new();
-    let mut err = |code: &'static str, message: String, path: String, issues: &mut Vec<Issue>| {
+    let err = |code: &'static str, message: String, path: String, issues: &mut Vec<Issue>| {
         issues.push(Issue { level: "error", code, message, path });
     };
-    let mut warn = |code: &'static str, message: String, path: String, issues: &mut Vec<Issue>| {
+    let warn = |code: &'static str, message: String, path: String, issues: &mut Vec<Issue>| {
         issues.push(Issue { level: "warning", code, message, path });
     };
 
@@ -92,7 +92,7 @@ pub fn validate(model: &Model) -> Vec<Issue> {
         for (ci, cube) in bone.cubes.iter().enumerate() {
             total_cubes += 1;
             let cp = format!("{}.cubes[{}]", bp, ci);
-            if cube.size.iter().any(|s| !(s > 0.0)) {
+            if cube.size.iter().any(|s| !(*s > 0.0)) {
                 err(
                     "BBB011",
                     format!(
@@ -211,12 +211,23 @@ pub fn validate(model: &Model) -> Vec<Issue> {
         let centre = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, (min[2] + max[2]) / 2.0];
         let block_centre = [0.0, 8.0, 0.0];
         let off_centre = (0..3).map(|i| (centre[i] - block_centre[i]).abs()).fold(0.0f64, f64::max);
-        if span.iter().any(|v| *v > 30.0) || off_centre > 7.0 {
+        if span.iter().any(|v| *v > 30.0) {
             warn(
                 "BBB021",
                 format!(
-                    "model span {:.1}x{:.1}x{:.1} exceeds Blockbench's 30-unit Bedrock Block size limit (centre off-centre by up to 7 allowed; got {:.1})",
-                    span[0], span[1], span[2], off_centre
+                    "model span {:.1}x{:.1}x{:.1} exceeds Blockbench's 30-unit Bedrock Block size limit",
+                    span[0], span[1], span[2]
+                ),
+                "$.bones".to_string(),
+                &mut issues,
+            );
+        }
+        if off_centre > 7.0 {
+            warn(
+                "BBB024",
+                format!(
+                    "model centre is off-centre by {:.1} units from the block centre (max 7 allowed by Blockbench's size limiter)",
+                    off_centre
                 ),
                 "$.bones".to_string(),
                 &mut issues,

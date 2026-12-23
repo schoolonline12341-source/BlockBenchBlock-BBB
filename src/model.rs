@@ -128,10 +128,6 @@ impl Default for Model {
     }
 }
 
-pub fn face_index(name: &str) -> Option<usize> {
-    FACES.iter().position(|&f| f == name)
-}
-
 // ------------------------------------------------------------------ math ---
 pub fn rotate_vec(v: Vec3, rot: Vec3) -> Vec3 {
     let (mut x, mut y, mut z) = (v[0], v[1], v[2]);
@@ -1103,6 +1099,54 @@ mod tests {
         m.bones[0].cubes[0].size = [40.0, 16.0, 16.0];
         let issues = crate::validate::validate(&m);
         assert!(issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+    }
+
+    #[test]
+    fn validator_flags_off_centre_tiny_cube() {
+        let mut m = preset("full").unwrap();
+        m.bones[0].cubes[0].origin = [20.0, 0.0, 0.0];
+        m.bones[0].cubes[0].size = [1.0, 1.0, 1.0];
+        let issues = crate::validate::validate(&m);
+        assert!(issues.iter().any(|i| i.code == "BBB024"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+    }
+
+    fn canonical(v: &Value) -> Value {
+        match v {
+            Value::Obj(pairs) => {
+                let mut ps: Vec<(String, Value)> =
+                    pairs.iter().map(|(k, val)| (k.clone(), canonical(val))).collect();
+                ps.sort_by(|a, b| a.0.cmp(&b.0));
+                Value::Obj(ps)
+            }
+            Value::Arr(items) => Value::Arr(items.iter().map(canonical).collect()),
+            other => other.clone(),
+        }
+    }
+
+    #[test]
+    fn committed_examples_validate_and_match_presets() {
+        // Drift guard shared with tests/core.test.mjs: both implementations
+        // must validate the committed example files and reproduce them
+        // from the presets.
+        let cases: [(&str, &str); 5] = [
+            ("full", include_str!("../examples/full_cube.geo.json")),
+            ("slab", include_str!("../examples/slab.geo.json")),
+            ("pillar", include_str!("../examples/pillar.geo.json")),
+            ("stairs", include_str!("../examples/stairs.geo.json")),
+            ("crate", include_str!("../examples/crate.geo.json")),
+        ];
+        for (name, text) in cases {
+            let file_v = json::parse(text).unwrap();
+            let m = import_geometry(&file_v).unwrap();
+            let errors: Vec<_> = crate::validate::validate(&m)
+                .into_iter()
+                .filter(|i| i.level == "error")
+                .collect();
+            assert!(errors.is_empty(), "{}: {:?}", name, errors);
+            let exported = export_geometry(&preset(name).unwrap(), None);
+            assert_eq!(canonical(&exported), canonical(&file_v), "{} preset export drifted from committed example", name);
+        }
     }
 
     #[test]

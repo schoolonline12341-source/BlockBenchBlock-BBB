@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build (release)
+        run: cargo build --release
+
+      - name: Rust unit tests
+        run: cargo test
+
+      - name: Validate every committed example with the Rust CLI
+        run: |
+          for f in examples/*.geo.json; do
+            echo "== $f"
+            ./target/release/bbb validate "$f"
+          done
+
+      - name: Render smoke test
+        run: ./target/release/bbb render examples/crate.geo.json --texture examples/textures/crate.png --out /tmp/crate_preview.png --size 256
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: JS spec tests (shared core.js)
+        run: node tests/core.test.mjs

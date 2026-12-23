@@ -21,12 +21,6 @@ impl Value {
             _ => None,
         }
     }
-    pub fn as_obj(&self) -> Option<&Vec<(String, Value)>> {
-        match self {
-            Value::Obj(pairs) => Some(pairs),
-            _ => None,
-        }
-    }
     pub fn as_arr(&self) -> Option<&Vec<Value>> {
         match self {
             Value::Arr(items) => Some(items),
@@ -70,6 +64,7 @@ pub fn num_vec2(v: [f64; 2]) -> Value {
 
 // ----------------------------------------------------------------- parse ---
 
+#[derive(Debug)]
 pub struct ParseError {
     pub message: String,
     pub offset: usize,

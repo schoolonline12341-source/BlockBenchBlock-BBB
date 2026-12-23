@@ -477,8 +477,11 @@ export function validateModel(model) {
     const centre = [0, 1, 2].map((i) => (min[i] + max[i]) / 2);
     const blockCentre = [0, 8, 0];
     const offCentre = Math.max(...centre.map((c, i) => Math.abs(c - blockCentre[i])));
-    if (span.some((v) => v > 30) || offCentre > 7) {
-      warn('BBB021', `model span ${span.map((v) => +v.toFixed(1)).join('x')} exceeds Blockbench's 30-unit Bedrock Block size limit (centre off-centre by up to 7 allowed; got ${offCentre.toFixed(1)})`, '$.bones');
+    if (span.some((v) => v > 30)) {
+      warn('BBB021', `model span ${span.map((v) => +v.toFixed(1)).join('x')} exceeds Blockbench's 30-unit Bedrock Block size limit`, '$.bones');
+    }
+    if (offCentre > 7) {
+      warn('BBB024', `model centre is off-centre by ${offCentre.toFixed(1)} units from the block centre (max 7 allowed by Blockbench's size limiter)`, '$.bones');
     }
     // Visible bounds, using Blockbench's calculateVisibleBox maths
     // (bounds shifted by +8, as in upstream).

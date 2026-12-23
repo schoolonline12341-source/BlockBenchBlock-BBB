@@ -1,6 +1,9 @@
 // Behaviour tests for web/core.js — the spec the Rust binary mirrors.
 // Run: node tests/core.test.mjs   (exits non-zero on failure)
 import assert from 'node:assert';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   PRESETS, validateModel, exportGeometry, importGeometry, computeBounds,
   boxUvRects, resolveFaceUv, renderPixels, FACES, makeModel, makeBone, makeCube,
@@ -192,6 +195,33 @@ ok('uv_rotation changes the rendered texture orientation', () => {
   const at = (img, x, y) => { const i = (y * 128 + x) * 4; return [img.data[i], img.data[i + 2]]; };
   const [ar, ab] = at(a, 60, 64), [br, bb] = at(b, 60, 64);
   assert.ok(ar > ab && br < bb, `rot0=${ar},${ab} rot180=${br},${bb}`);
+});
+
+ok('tiny cube far off-centre warns BBB024, not the span limit BBB021', () => {
+  const m = makeModel({ bones: [makeBone({ cubes: [makeCube({ origin: [20, 0, 0], size: [1, 1, 1] })] })] });
+  const codes = validateModel(m).map((i) => i.code);
+  assert.ok(codes.includes('BBB024'), codes.join(','));
+  assert.ok(!codes.includes('BBB021'), codes.join(','));
+});
+
+ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const files = readdirSync(join(root, 'examples')).filter((f) => f.endsWith('.geo.json')).sort();
+  assert.ok(files.length >= 5, files.join(','));
+  const byPreset = { 'full_cube.geo.json': 'full', 'slab.geo.json': 'slab', 'pillar.geo.json': 'pillar', 'stairs.geo.json': 'stairs', 'crate.geo.json': 'crate' };
+  for (const f of files) {
+    const fileJson = JSON.parse(readFileSync(join(root, 'examples', f), 'utf8'));
+    const model = importGeometry(fileJson);
+    const errs = validateModel(model).filter((i) => i.level === 'error');
+    assert.deepEqual(errs, [], `${f}: ${JSON.stringify(errs)}`);
+    // export -> import is stable
+    const again = importGeometry(exportGeometry(model));
+    assert.deepEqual(computeBounds(again), computeBounds(model), f);
+    // preset exports must match the committed files exactly (drift guard
+    // shared with the Rust test of the same name)
+    const preset = byPreset[f];
+    if (preset) assert.deepStrictEqual(exportGeometry(PRESETS[preset]()), fileJson, `${f} != PRESETS.${preset} export`);
+  }
 });
 
 console.log(`\n${passed} tests passed`);

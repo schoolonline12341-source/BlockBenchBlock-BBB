@@ -79,7 +79,7 @@ Findings that changed BBB (each verified against the upstream code):
 | Upstream behaviour | Where | BBB alignment |
 |---|---|---|
 | Block coords centred: X/Z −8…8, Y 0…16 (`centered_grid`, X-mirrored cube/pivot/rotation export) | `bedrock_block` format + `parseCube`/`compileCube` negating X and X/Y rotations | Presets/examples/viewport/validator now use centred file coords; BBB's rotation order (X→Y→Z, three.js `ZYX`) matches upstream's negated-angle composition |
-| Size limit: 30 units span, centre off-centre ≤ 7 (`cube_size_limiter`, box marker 30) | `block_format.cube_size_limiter`; `format.bedrock_block.info.size_limit` | Validator `BBB021` rewritten to those numbers |
+| Size limit: 30 units span, centre off-centre ≤ 7 (`cube_size_limiter`, box marker 30) | `block_format.cube_size_limiter`; `format.bedrock_block.info.size_limit` | Validator `BBB021` (span) / `BBB024` (off-centre) rewritten to those numbers |
 | Visible bounds auto-computed, nevershrunk (`calculateVisibleBox`, +8 shift; default box `[1,1,0]`) | `bedrock.js` `calculateVisibleBox()` | `autoVisibleBounds` on export; reproduces upstream's sushi-tutorial numbers (2 / 2.5 / 0.75) for a full block |
 | Cube `inflate` inherits bone `inflate`; cube `mirror` inherits bone `mirror`; bone mirror written when set; cube mirror written only when it differs from the bone | `parseCube` (`s.inflate ?? bone_data.inflate`), `compileGroup`/`compileCube` | Import resolves inheritance; export mirrors the relative-mirror rule |
 | Per-face `uv_rotation` and `material_instance` supported | `parseCube`/`compileCube` (`face.rotation`, `face.material_name`) | Model, editor UI, renderer sampling, validator `BBB023` |

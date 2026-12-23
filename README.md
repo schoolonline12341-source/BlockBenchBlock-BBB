@@ -69,7 +69,7 @@ A clean-room recreation of the Blockbench *Bedrock Block* workspace:
   editable `uv`/`uv_size` per face.
 - **Model panel** — `identifier`, `format_version`, texture size, visible bounds.
 - **Texture panel** — upload or drag-and-drop a PNG; it binds and previews with a checkerboard.
-- **Validation panel** — live, coded issues (`BBB001`…`BBB022`) explaining exactly
+- **Validation panel** — live, coded issues (`BBB001`…`BBB024`) explaining exactly
   what Bedrock will reject or clip.
 - **Export menu** — geometry (`.geo.json`), legacy `blocks.json` entry, modern
   `1.21.50+` block definition, `.lang` entry, collision/selection voxel shape,
@@ -161,12 +161,14 @@ clean-room) and [Craft Anything](https://github.com/storytold/craft-anything)
 
 ## Status & honest limits
 
-- **Verified in the build sandbox:** JS spec tests (18/18), preview-server API
-  (health/validate/export/render, traversal rejection), and Rust *syntax* (all
-  files parse with tree-sitter-rust). The sandbox had **no Rust toolchain and no
-  crates.io access**, so `cargo build`/`cargo test` could not be run there — the
-  crate is deliberately dependency-free so a normal `cargo build --release` works
-  offline. Please run `cargo test` on your machine; the tests mirror the JS ones.
+- **Verified:** JS spec tests (20/20) and Rust unit tests (20/20) both pass,
+  including a shared drift guard: both implementations validate the committed
+  `examples/*.geo.json` and reproduce them byte-for-byte (canonically) from the
+  presets. The preview-server API was smoke-tested (health/validate/export/
+  render, token auth, traversal rejection). The authoring sandbox itself had no
+  `rustc`, but the build was verified on a real toolchain and is now enforced by
+  GitHub Actions (`.github/workflows/ci.yml`: cargo build/test, example
+  validation + render smoke test, JS tests) on every push/PR.
 - Bedrock **Block** only: no entities, no animations, no Java models. Block
   definitions exported target the documented `minecraft:geometry` +
   `material_instances` components; always validate against your target game version.
