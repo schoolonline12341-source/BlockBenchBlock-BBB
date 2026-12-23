@@ -112,9 +112,14 @@ export function defaultBlockProps(over = {}) {
   // origin/size internally either way.
   const normBox = (b) => {
     if (Array.isArray(b?.min) && Array.isArray(b?.max)) {
+      // min/max are corner-based (0..16, X unmirrored); convert back
+      // to centre-based origin/size (inverse of toMinMaxBox):
+      // originX = 8 - maxX, originZ = minZ - 8, size = max - min.
+      const [minX, minY, minZ] = b.min;
+      const [maxX, maxY, maxZ] = b.max;
       return {
-        origin: [...b.min],
-        size: b.min.map((v, i) => (b.max[i] ?? v) - v),
+        origin: [8 - maxX, minY, minZ - 8],
+        size: [maxX - minX, maxY - minY, maxZ - minZ],
       };
     }
     return {
@@ -737,8 +742,17 @@ export function importGeometry(json) {
     if (b.cubes !== undefined && !Array.isArray(b.cubes)) throw new Error(`bones[${bi}].cubes must be an array`);
     const boneMirror = b.mirror === true;
     const boneInflate = typeof b.inflate === 'number' ? b.inflate : 0;
+    // Bone names: absent -> fallback; non-string -> fallback + warning
+    // (mirrors the Rust importer, which substitutes the same way);
+    // an empty string stays empty so BBB005 fires in both engines.
+    let boneName = b.name;
+    if (boneName === undefined) boneName = `bone${bi}`;
+    else if (typeof boneName !== 'string') {
+      warnings.push(`bones[${bi}] name must be a string; renamed to "bone${bi}"`);
+      boneName = `bone${bi}`;
+    }
     const bone = makeBone({
-      name: b.name || `bone${bi}`,
+      name: boneName,
       parent: b.parent || null,
       mirror: boneMirror,
       pivot: strictVec3(b.pivot, [0, 0, 0], `bones[${bi}].pivot`),
@@ -759,15 +773,38 @@ export function importGeometry(json) {
       if (c.uv && typeof c.uv === 'object' && !Array.isArray(c.uv)) {
         cube.uv_mode = 'per-face';
         cube.faces = {};
-        for (const f of FACES) {
-          if (c.uv[f] && typeof c.uv[f] === 'object') {
-            cube.faces[f] = {
-              uv: numVec(c.uv[f].uv, [0, 0]),
-              uv_size: c.uv[f].uv_size ? numVec(c.uv[f].uv_size, defaultFaceUvSize(cube.size, f)) : null,
-              rotation: c.uv[f].uv_rotation || 0,
-              material_instance: c.uv[f].material_instance || null,
-            };
+        // Strict per-face entries (mirrors Rust import_geometry): a
+        // malformed uv/uv_size/uv_rotation/material_instance is a
+        // file error, never a silent substitution or a value that
+        // only one engine's validator catches.
+        const strictVec2 = (v, fallback, label) => {
+          if (v === undefined) return [...fallback];
+          if (!Array.isArray(v) || v.length !== 2 || v.some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
+            throw new Error(`${label} must be an array of two numbers`);
           }
+          return [...v];
+        };
+        for (const f of FACES) {
+          const fv = c.uv[f];
+          if (fv === undefined || fv === null) continue;
+          const fl = `bones[${bi}].cubes[${ci}].uv.${f}`;
+          if (typeof fv !== 'object' || Array.isArray(fv)) throw new Error(`${fl} must be an object`);
+          if (fv.uv_rotation !== undefined && fv.uv_rotation !== null
+            && (typeof fv.uv_rotation !== 'number' || !Number.isFinite(fv.uv_rotation))) {
+            throw new Error(`${fl}.uv_rotation must be a number`);
+          }
+          if (fv.material_instance !== undefined && fv.material_instance !== null
+            && typeof fv.material_instance !== 'string') {
+            throw new Error(`${fl}.material_instance must be a string`);
+          }
+          cube.faces[f] = {
+            uv: strictVec2(fv.uv, [0, 0], `${fl}.uv`),
+            uv_size: (fv.uv_size === undefined || fv.uv_size === null)
+              ? null
+              : strictVec2(fv.uv_size, defaultFaceUvSize(cube.size, f), `${fl}.uv_size`),
+            rotation: fv.uv_rotation || 0,
+            material_instance: fv.material_instance || null,
+          };
         }
       } else if (Array.isArray(c.uv)) {
         cube.uv = numVec(c.uv, [0, 0]).slice(0, 2);
@@ -1005,13 +1042,15 @@ export function exportSnippets(model, opts = {}) {
   // collision_box arrays and Y up to 24 needed format 1.21.130 *with*
   // the Upcoming Creator Features experiment; from 1.26.0 they are
   // released without the experiment (origin/size still accepted).
-  // From 1.26.70 the collision box representation is {min, max}
-  // instead of {origin, size} — emitted when the model targets
-  // >= 1.26.70. Selection box stays {origin, size} at every version.
+  // From 1.26.60 single box objects are rejected — the value must
+  // always be an array. From 1.26.70 {min, max} is the documented
+  // representation (emitted when the model targets >= 1.26.70).
+  // Selection box stays {origin, size} at every version.
   const needsModernCollision = collisionBoxes.length > 1
     || collisionBoxes.some((b) => (b.origin[1] || 0) + (b.size[1] || 0) > 16);
   const modelFv = parseSemver(model.format_version);
   const useMinMaxCollision = modelFv !== null && cmpSemver(modelFv, [1, 26, 70]) >= 0;
+  const useArrayCollision = modelFv !== null && cmpSemver(modelFv, [1, 26, 60]) >= 0;
   let blockFormatVersion = '1.21.50';
   if (useMinMaxCollision) blockFormatVersion = model.format_version;
   else if (needsModernCollision) {
@@ -1019,10 +1058,22 @@ export function exportSnippets(model, opts = {}) {
       ? model.format_version
       : '1.26.0';
   }
-  const emitCollisionBox = (b) => (useMinMaxCollision
-    ? { min: [...b.origin], max: b.origin.map((v, i) => cleanNum(v + (b.size[i] || 0))) }
-    : cloneBox(b));
-  const collisionValue = collisionBoxes.length === 1
+  // origin/size (centre-based, X mirrored) -> min/max (corner-based
+  // 0..16, X unmirrored), per the 26.60.28 manual conversion: shift
+  // X/Z by +8, take componentwise min/max of the two corners, then
+  // mirror X as 16 - x.
+  const toMinMaxBox = (b) => {
+    const adj = [b.origin[0] + 8, b.origin[1], b.origin[2] + 8];
+    const corner2 = adj.map((v, i) => v + (b.size[i] || 0));
+    const tMin = adj.map((v, i) => Math.min(v, corner2[i]));
+    const tMax = adj.map((v, i) => Math.max(v, corner2[i]));
+    return {
+      min: [cleanNum(16 - tMax[0]), cleanNum(tMin[1]), cleanNum(tMin[2])],
+      max: [cleanNum(16 - tMin[0]), cleanNum(tMax[1]), cleanNum(tMax[2])],
+    };
+  };
+  const emitCollisionBox = (b) => (useMinMaxCollision ? toMinMaxBox(b) : cloneBox(b));
+  const collisionValue = (collisionBoxes.length === 1 && !useArrayCollision)
     ? emitCollisionBox(collisionBoxes[0])
     : collisionBoxes.map(emitCollisionBox);
   const materialEntry = (tex) => {

@@ -631,10 +631,26 @@ ok('collision versions: 1.26.70 uses min/max, min/max input converts back', () =
   ];
   const s = exportSnippets(m);
   assert.equal(s.block_definition.format_version, '1.26.70');
+  // min/max are corner-based (0..16, X unmirrored) per the 26.60.28
+  // manual conversion — NOT origin/origin+size (deep test 2 item 3).
   assert.deepEqual(s.block_definition['minecraft:block'].components['minecraft:collision_box'], [
-    { min: [-8, 0, -8], max: [8, 8, 8] },
-    { min: [-8, 8, -8], max: [8, 24, 8] },
+    { min: [0, 0, 0], max: [16, 8, 16] },
+    { min: [0, 8, 0], max: [16, 24, 16] },
   ]);
+  // The changelog's worked example: origin [-8,0,-8] size [12,24,8]
+  // -> min [4,0,0] max [16,24,8].
+  const ex = PRESETS.full();
+  ex.format_version = '1.26.70';
+  ex.block_props.collision_boxes = [{ origin: [-8, 0, -8], size: [12, 24, 8] }];
+  assert.deepEqual(exportSnippets(ex).block_definition['minecraft:block'].components['minecraft:collision_box'],
+    [{ min: [4, 0, 0], max: [16, 24, 8] }]);
+  // From 1.26.60 the value is always an array, even for one box;
+  // at 1.26.60 it stays origin/size, at 1.26.70 it is min/max.
+  const m60 = PRESETS.full();
+  m60.format_version = '1.26.60';
+  m60.block_props.collision_boxes = [{ origin: [-8, 0, -8], size: [16, 16, 16] }];
+  assert.deepEqual(exportSnippets(m60).block_definition['minecraft:block'].components['minecraft:collision_box'],
+    [{ origin: [-8, 0, -8], size: [16, 16, 16] }]);
   // Selection box stays origin/size at every version.
   assert.ok('origin' in s.block_definition['minecraft:block'].components['minecraft:selection_box']);
   assert.ok(!validateModel(m).some((i) => i.code === 'BBB002'));
@@ -651,9 +667,12 @@ ok('collision versions: 1.26.70 uses min/max, min/max input converts back', () =
   assert.deepEqual(s2.block_definition['minecraft:block'].components['minecraft:collision_box'][0],
     { origin: [-8, 0, -8], size: [16, 8, 16] });
 
-  // {min, max} input (e.g. a 1.26.70 file) normalises to origin/size.
-  const props = defaultBlockProps({ collision_boxes: [{ min: [-8, 0, -8], max: [8, 24, 8] }] });
-  assert.deepEqual(props.collision_boxes, [{ origin: [-8, 0, -8], size: [16, 24, 16] }]);
+  // {min, max} input (e.g. a 1.26.70 file) normalises back to
+  // centre-based origin/size (inverse conversion).
+  const props = defaultBlockProps({ collision_boxes: [{ min: [4, 0, 0], max: [16, 24, 8] }] });
+  assert.deepEqual(props.collision_boxes, [{ origin: [-8, 0, -8], size: [12, 24, 8] }]);
+  const propsFull = defaultBlockProps({ collision_boxes: [{ min: [0, 0, 0], max: [16, 24, 16] }] });
+  assert.deepEqual(propsFull.collision_boxes, [{ origin: [-8, 0, -8], size: [16, 24, 16] }]);
 });
 
 ok('damaged geometry import: strict errors, multi-geometry warning (deep test)', () => {
@@ -676,6 +695,28 @@ ok('damaged geometry import: strict errors, multi-geometry warning (deep test)',
   assert.throws(() => importGeometry(wrap([42])), /must be an object/);
   // Geometry entry not an object.
   assert.throws(() => importGeometry({ 'minecraft:geometry': [null] }), /must be an object/);
+  // Malformed per-face entries are errors here AND in the Rust
+  // importer (deep test 2 small: numeric material_instance used to
+  // error only in the editor via BBB028 and pass the Rust check).
+  const faceWrap = (uv) => wrap([{ origin: [0, 0, 0], size: [16, 16, 16], uv }]);
+  assert.throws(() => importGeometry(faceWrap({ north: { uv: [0, 0], uv_size: [16, 16], material_instance: 5 } })), /material_instance must be a string/);
+  assert.throws(() => importGeometry(faceWrap({ north: { uv: 'bad', uv_size: [16, 16] } })), /uv\.north\.uv must be an array of two numbers/);
+  assert.throws(() => importGeometry(faceWrap({ north: { uv: [0, 0], uv_size: 'bad' } })), /uv_size must be an array of two numbers/);
+  assert.throws(() => importGeometry(faceWrap({ north: { uv: [0, 0], uv_size: [16, 16], uv_rotation: 'bad' } })), /uv_rotation must be a number/);
+  assert.throws(() => importGeometry(faceWrap({ north: 'bad' })), /uv\.north must be an object/);
+  assert.throws(() => importGeometry(faceWrap({ north: [0, 0, 16, 16] })), /uv\.north must be an object/);
+  // Numeric bone names: renamed with warnings (as the Rust importer
+  // does), so no BBB006 duplicate-name error afterwards.
+  const named = importGeometry({
+    format_version: '1.12.0',
+    'minecraft:geometry': [{ description: { identifier: 'geometry.x' }, bones: [
+      { name: 1, cubes: [{ origin: [0, 0, 0], size: [16, 16, 16] }] },
+      { name: 1, cubes: [{ origin: [0, 0, 0], size: [8, 8, 8] }] },
+    ] }],
+  });
+  assert.deepEqual(named.bones.map((b) => b.name), ['bone0', 'bone1']);
+  assert.ok((named.importWarnings || []).filter((w) => /name must be a string/.test(w)).length === 2);
+  assert.ok(!validateModel(named).some((i) => i.code === 'BBB006'));
   // Two geometries: first imported, warning attached (not silent loss).
   const two = wrap([{ origin: [0, 0, 0], size: [16, 16, 16] }]);
   two['minecraft:geometry'].push({ description: { identifier: 'geometry.second' }, bones: [{ name: 'b2', cubes: [{ origin: [0, 0, 0], size: [4, 4, 4] }] }] });

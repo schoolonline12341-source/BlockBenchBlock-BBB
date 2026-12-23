@@ -685,10 +685,14 @@ pub fn from_editor_value(v: &Value) -> Model {
             if b.get("min").map(|v| v.as_arr().is_some()).unwrap_or(false)
                 && b.get("max").map(|v| v.as_arr().is_some()).unwrap_or(false)
             {
+                // min/max are corner-based (0..16, X unmirrored);
+                // convert back to centre-based origin/size (inverse
+                // of the 26.60.28 conversion): originX = 8 - maxX,
+                // originZ = minZ - 8, size = max - min.
                 let min = get_vec3(b.get("min"), [0.0, 0.0, 0.0]);
                 let max = get_vec3(b.get("max"), [0.0, 0.0, 0.0]);
                 return EditorBox {
-                    origin: min,
+                    origin: [8.0 - max[0], min[1], min[2] - 8.0],
                     size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
                 };
             }
@@ -716,6 +720,16 @@ pub fn from_editor_value(v: &Value) -> Model {
     m.bones = Vec::new();
     if let Some(bones) = v.get("bones").and_then(|x| x.as_arr()) {
         for (bi, b) in bones.iter().enumerate() {
+            // Non-string bone names are renamed (mirrors import_geometry
+            // and core.js) — with a warning, never silently.
+            if let Some(nv) = b.get("name") {
+                if nv.as_str().is_none() {
+                    m.import_warnings.push(format!(
+                        "bones[{}] name must be a string; renamed to \"bone{}\"",
+                        bi, bi
+                    ));
+                }
+            }
             let mut bone = Bone {
                 name: get_str(b.get("name"), &format!("bone{}", bi)),
                 parent: b.get("parent").and_then(|p| p.as_str()).map(|s| s.to_string()),
@@ -761,6 +775,25 @@ pub fn from_editor_value(v: &Value) -> Model {
                         if let Some(faces) = c.get("faces") {
                             for face in 0..6 {
                                 if let Some(fv) = faces.get(FACES[face]) {
+                                    // Malformed face fields are defaulted
+                                    // here (infallible path) but reported,
+                                    // matching import_geometry's errors.
+                                    if let Some(mi) = fv.get("material_instance") {
+                                        if !mi.is_null() && mi.as_str().is_none() {
+                                            m.import_warnings.push(format!(
+                                                "bones[{}].cubes[{}].faces.{} material_instance must be a string; ignored",
+                                                bi, ci, FACES[face]
+                                            ));
+                                        }
+                                    }
+                                    if let Some(r) = fv.get("rotation") {
+                                        if !r.is_null() && r.as_num().map(|n| !n.is_finite()).unwrap_or(true) {
+                                            m.import_warnings.push(format!(
+                                                "bones[{}].cubes[{}].faces.{} rotation must be a number; defaulted to 0",
+                                                bi, ci, FACES[face]
+                                            ));
+                                        }
+                                    }
                                     let uv = get_vec2(fv.get("uv"), [0.0, 0.0]);
                                     let uv_size = fv.get("uv_size").and_then(|x| x.as_arr()).map(|_| {
                                         get_vec2(fv.get("uv_size"), default_face_uv_size(cube.size, face))
@@ -916,6 +949,15 @@ pub fn block_props_to_editor_value(p: &BlockProps) -> Value {
 /// Parse a Bedrock `.geo.json` file into the editor Model.
 /// Strict vec3 for file import: a present-but-malformed vector is an
 /// error, never a silent substitution (mirrors web/core.js).
+fn strict_vec2(v: &Value, label: &str) -> Result<Vec2, String> {
+    match v.as_arr() {
+        Some(a) if a.len() == 2 && a.iter().all(|n| n.as_num().map(|x| x.is_finite()).unwrap_or(false)) => {
+            Ok([a[0].as_num().unwrap(), a[1].as_num().unwrap()])
+        }
+        _ => Err(format!("{} must be an array of two numbers", label)),
+    }
+}
+
 fn strict_vec3(v: Option<&Value>, fallback: Vec3, label: &str) -> Result<Vec3, String> {
     match v {
         None => Ok(fallback),
@@ -975,6 +1017,14 @@ pub fn import_geometry(json: &Value) -> Result<Model, String> {
             }
             let bone_inflate = get_num(b.get("inflate").unwrap_or(&Value::Null), 0.0);
             let bone_mirror = b.get("mirror").and_then(|x| x.as_bool()).unwrap_or(false);
+            if let Some(nv) = b.get("name") {
+                if nv.as_str().is_none() {
+                    m.import_warnings.push(format!(
+                        "bones[{}] name must be a string; renamed to \"bone{}\"",
+                        bi, bi
+                    ));
+                }
+            }
             let mut bone = Bone {
                 name: get_str(b.get("name"), &format!("bone{}", bi)),
                 parent: b.get("parent").and_then(|p| p.as_str()).map(|s| s.to_string()),
@@ -1013,18 +1063,47 @@ pub fn import_geometry(json: &Value) -> Result<Model, String> {
                         Some(Value::Obj(_)) => {
                             cube.per_face = true;
                             let uv_obj = c.get("uv").unwrap().clone();
+                            // Strict per-face entries (mirrors core.js):
+                            // malformed uv/uv_size/uv_rotation/
+                            // material_instance is a file error, never
+                            // a silent substitution (deep test 2 small).
                             for face in 0..6 {
-                                if let Some(fv) = uv_obj.get(FACES[face]) {
-                                    let uv = get_vec2(fv.get("uv"), [0.0, 0.0]);
-                                    let uv_size = if fv.get("uv_size").map(|v| v.as_arr().is_some()).unwrap_or(false) {
-                                        Some(get_vec2(fv.get("uv_size"), default_face_uv_size(cube.size, face)))
-                                    } else {
-                                        None
-                                    };
-                                    let rotation = get_num(fv.get("uv_rotation").unwrap_or(&Value::Null), 0.0);
-                                    let material_instance = fv.get("material_instance").and_then(|x| x.as_str()).map(|x| x.to_string());
-                                    cube.faces[face] = Some(FaceUv { uv, uv_size, rotation, material_instance });
+                                let fv = match uv_obj.get(FACES[face]) {
+                                    None => continue,
+                                    Some(v) if v.is_null() => continue,
+                                    Some(v) => v,
+                                };
+                                let fl = format!("bones[{}].cubes[{}].uv.{}", bi, ci, FACES[face]);
+                                if !matches!(fv, Value::Obj(_)) {
+                                    return Err(format!("{} must be an object", fl));
                                 }
+                                let uv = match fv.get("uv") {
+                                    None => [0.0, 0.0],
+                                    Some(v) => strict_vec2(v, &format!("{}.uv", fl))?,
+                                };
+                                let uv_size = match fv.get("uv_size") {
+                                    None => None,
+                                    Some(v) if v.is_null() => None,
+                                    Some(v) => Some(strict_vec2(v, &format!("{}.uv_size", fl))?),
+                                };
+                                let rotation = match fv.get("uv_rotation") {
+                                    None => 0.0,
+                                    Some(v) if v.is_null() => 0.0,
+                                    Some(v) => v
+                                        .as_num()
+                                        .filter(|n| n.is_finite())
+                                        .ok_or_else(|| format!("{}.uv_rotation must be a number", fl))?,
+                                };
+                                let material_instance = match fv.get("material_instance") {
+                                    None => None,
+                                    Some(v) if v.is_null() => None,
+                                    Some(v) => Some(
+                                        v.as_str()
+                                            .ok_or_else(|| format!("{}.material_instance must be a string", fl))?
+                                            .to_string(),
+                                    ),
+                                };
+                                cube.faces[face] = Some(FaceUv { uv, uv_size, rotation, material_instance });
                             }
                         }
                         Some(Value::Arr(_)) => {
@@ -1383,38 +1462,60 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             ("size", json::num_vec(b.size)),
         ])
     };
-    // Version facts (MS Learn collision_box docs): arrays and Y<=24
-    // needed 1.21.130 + Upcoming Creator Features; released without
-    // the experiment/format from 1.26.0 (origin/size accepted); from
-    // 1.26.70 collision boxes are {min, max}. Selection keeps
-    // {origin, size} at every version.
+    // Version facts (MS Learn collision_box docs + 26.60.28
+    // changelog): arrays and Y<=24 needed 1.21.130 + Upcoming Creator
+    // Features; released without the experiment/format from 1.26.0
+    // (origin/size accepted); from 1.26.60 single box objects are
+    // rejected (always an array); from 1.26.70 {min, max} is the
+    // documented representation. Selection keeps {origin, size}.
     let model_fv = parse_semver(&m.format_version);
     let use_min_max_collision = model_fv
         .map(|fv| cmp_semver(fv, [1, 26, 70]) >= 0)
         .unwrap_or(false);
+    let use_array_collision = model_fv
+        .map(|fv| cmp_semver(fv, [1, 26, 60]) >= 0)
+        .unwrap_or(false);
+    // origin/size (centre-based, X mirrored) -> min/max (corner-based
+    // 0..16, X unmirrored) per the 26.60.28 manual conversion.
     let minmax_value = |b: &EditorBox| {
+        let adj = [b.origin[0] + 8.0, b.origin[1], b.origin[2] + 8.0];
+        let corner2 = [
+            adj[0] + b.size[0],
+            adj[1] + b.size[1],
+            adj[2] + b.size[2],
+        ];
+        let t_min = [
+            adj[0].min(corner2[0]),
+            adj[1].min(corner2[1]),
+            adj[2].min(corner2[2]),
+        ];
+        let t_max = [
+            adj[0].max(corner2[0]),
+            adj[1].max(corner2[1]),
+            adj[2].max(corner2[2]),
+        ];
         json::obj(vec![
-            ("min", json::num_vec(b.origin)),
+            (
+                "min",
+                json::num_vec([clean(16.0 - t_max[0]), clean(t_min[1]), clean(t_min[2])]),
+            ),
             (
                 "max",
-                json::num_vec([
-                    b.origin[0] + b.size[0],
-                    b.origin[1] + b.size[1],
-                    b.origin[2] + b.size[2],
-                ]),
+                json::num_vec([clean(16.0 - t_min[0]), clean(t_max[1]), clean(t_max[2])]),
             ),
         ])
     };
-    let collision_value = if collision_boxes.len() == 1 {
+    let emit_box = |b: &EditorBox| {
         if use_min_max_collision {
-            minmax_value(&collision_boxes[0])
+            minmax_value(b)
         } else {
-            box_value(&collision_boxes[0])
+            box_value(b)
         }
-    } else if use_min_max_collision {
-        Value::Arr(collision_boxes.iter().map(minmax_value).collect())
+    };
+    let collision_value = if collision_boxes.len() == 1 && !use_array_collision {
+        emit_box(&collision_boxes[0])
     } else {
-        Value::Arr(collision_boxes.iter().map(box_value).collect())
+        Value::Arr(collision_boxes.iter().map(emit_box).collect())
     };
     let selection_value = box_value(&selection_box);
     let needs_modern_collision = collision_boxes.len() > 1
@@ -2445,22 +2546,57 @@ mod tests {
         let comps = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
         let collision = comps.get("minecraft:collision_box").unwrap().as_arr().unwrap();
         assert_eq!(collision.len(), 2);
+        // Corner-based (0..16, X unmirrored) per the 26.60.28 manual
+        // conversion — not origin/origin+size (deep test 2 item 3).
         let min0 = collision[0].get("min").unwrap().as_arr().unwrap();
+        let max0 = collision[0].get("max").unwrap().as_arr().unwrap();
         let max1 = collision[1].get("max").unwrap().as_arr().unwrap();
-        assert_eq!(min0[1].as_num(), Some(0.0));
+        assert_eq!(min0.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [0.0, 0.0, 0.0]);
+        assert_eq!(max0.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [16.0, 8.0, 16.0]);
         assert_eq!(max1[1].as_num(), Some(24.0));
         assert!(collision[0].get("origin").is_none());
+        // The changelog's worked example: origin [-8,0,-8] size
+        // [12,24,8] -> min [4,0,0] max [16,24,8], as a one-item array.
+        let mut ex = preset("full").unwrap();
+        ex.format_version = "1.26.70".to_string();
+        ex.block_props.collision_boxes = vec![EditorBox {
+            origin: [-8.0, 0.0, -8.0],
+            size: [12.0, 24.0, 8.0],
+        }];
+        let (_, blockdef_ex, _, _) = export_snippets(&ex, None, None, None, None).unwrap();
+        let comps_ex = blockdef_ex.get("minecraft:block").unwrap().get("components").unwrap();
+        let collision_ex = comps_ex.get("minecraft:collision_box").unwrap().as_arr().unwrap();
+        assert_eq!(collision_ex.len(), 1);
+        let min_ex = collision_ex[0].get("min").unwrap().as_arr().unwrap();
+        let max_ex = collision_ex[0].get("max").unwrap().as_arr().unwrap();
+        assert_eq!(min_ex.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [4.0, 0.0, 0.0]);
+        assert_eq!(max_ex.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [16.0, 24.0, 8.0]);
+        // From 1.26.60 a single box is a one-item array (origin/size
+        // at 1.26.60; single objects are rejected from 1.26.60).
+        let mut m60 = preset("full").unwrap();
+        m60.format_version = "1.26.60".to_string();
+        m60.block_props.collision_boxes = vec![EditorBox {
+            origin: [-8.0, 0.0, -8.0],
+            size: [16.0, 16.0, 16.0],
+        }];
+        let (_, blockdef60, _, _) = export_snippets(&m60, None, None, None, None).unwrap();
+        let comps60 = blockdef60.get("minecraft:block").unwrap().get("components").unwrap();
+        let collision60 = comps60.get("minecraft:collision_box").unwrap().as_arr().unwrap();
+        assert_eq!(collision60.len(), 1);
+        assert!(collision60[0].get("origin").is_some());
         // Selection box stays origin/size.
         assert!(comps.get("minecraft:selection_box").unwrap().get("origin").is_some());
         assert!(!crate::validate::validate(&m).iter().any(|i| i.code == "BBB002"));
 
-        // {min, max} editor input converts back to origin/size.
+        // {min, max} editor input converts back to centre-based
+        // origin/size (inverse conversion).
         let model = from_editor_value(&json::obj(vec![
             ("bones", Value::Arr(vec![])),
-            ("block_props", json::parse(r#"{"collision_boxes":[{"min":[-8,0,-8],"max":[8,24,8]}]}"#).unwrap()),
+            ("block_props", json::parse(r#"{"collision_boxes":[{"min":[4,0,0],"max":[16,24,8]}]}"#).unwrap()),
         ]));
         assert_eq!(model.block_props.collision_boxes.len(), 1);
-        assert_eq!(model.block_props.collision_boxes[0].size, [16.0, 24.0, 16.0]);
+        assert_eq!(model.block_props.collision_boxes[0].origin, [-8.0, 0.0, -8.0]);
+        assert_eq!(model.block_props.collision_boxes[0].size, [12.0, 24.0, 8.0]);
     }
 
     #[test]
@@ -2488,6 +2624,33 @@ mod tests {
         // Cube not an object.
         let err = import_geometry(&wrap("[42]")).err().unwrap();
         assert!(err.contains("must be an object"), "{}", err);
+        // Malformed per-face entries are errors here AND in core.js
+        // (deep test 2 small: numeric material_instance used to pass
+        // the Rust check silently while the editor errored BBB028).
+        let face_err = |uv: &str| -> String {
+            let cubes = format!(r#"[{{"origin":[0,0,0],"size":[16,16,16],"uv":{}}}]"#, uv);
+            import_geometry(&wrap(&cubes)).err().unwrap()
+        };
+        let err = face_err(r#"{"north":{"uv":[0,0],"uv_size":[16,16],"material_instance":5}}"#);
+        assert!(err.contains("material_instance must be a string"), "{}", err);
+        let err = face_err(r#"{"north":{"uv":"bad","uv_size":[16,16]}}"#);
+        assert!(err.contains("uv.north.uv must be an array of two numbers"), "{}", err);
+        let err = face_err(r#"{"north":{"uv":[0,0],"uv_size":"bad"}}"#);
+        assert!(err.contains("uv_size must be an array of two numbers"), "{}", err);
+        let err = face_err(r#"{"north":{"uv":[0,0],"uv_size":[16,16],"uv_rotation":"bad"}}"#);
+        assert!(err.contains("uv_rotation must be a number"), "{}", err);
+        let err = face_err(r#"{"north":"bad"}"#);
+        assert!(err.contains("uv.north must be an object"), "{}", err);
+        let err = face_err(r#"{"north":[0,0,16,16]}"#);
+        assert!(err.contains("uv.north must be an object"), "{}", err);
+        // Numeric bone names: renamed with warnings (as core.js
+        // does), so no BBB006 duplicate-name error afterwards.
+        let named = json::parse(r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.x"},"bones":[{"name":1,"cubes":[{"origin":[0,0,0],"size":[16,16,16]}]},{"name":1,"cubes":[{"origin":[0,0,0],"size":[8,8,8]}]}]}]}"#).unwrap();
+        let m_named = import_geometry(&named).unwrap();
+        assert_eq!(m_named.bones[0].name, "bone0");
+        assert_eq!(m_named.bones[1].name, "bone1");
+        assert_eq!(m_named.import_warnings.iter().filter(|w| w.contains("name must be a string")).count(), 2);
+        assert!(!crate::validate::validate(&m_named).iter().any(|i| i.code == "BBB006"));
         // Two geometries: first imported, warning recorded (not silent).
         let two = json::parse(r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.x"},"bones":[{"name":"b","cubes":[{"origin":[0,0,0],"size":[16,16,16]}]}]},{"description":{"identifier":"geometry.second"},"bones":[{"name":"b2","cubes":[{"origin":[0,0,0],"size":[4,4,4]}]}]}]}"#).unwrap();
         let m = import_geometry(&two).unwrap();
