@@ -53,6 +53,73 @@ function download(filename, content, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+
+// ------------------------------------------------------------------ history --
+// Undo/redo via model snapshots. draw() is called after virtually every
+// mutation (props, drags, structural ops, import), so diffing the model
+// JSON there catches all of them; bursts (typing, dragging) coalesce into
+// one step via a 600ms debounce. Texture changes are not undoable.
+let undoStack = [];
+let redoStack = [];
+let committedSnapshot = JSON.stringify(state.model);
+let pendingBefore = null;
+let commitTimer = null;
+
+function serializeModel() { return JSON.stringify(state.model); }
+
+function noteMaybeChanged() {
+  const now = serializeModel();
+  if (now === committedSnapshot) return;
+  if (!pendingBefore) pendingBefore = committedSnapshot;
+  clearTimeout(commitTimer);
+  commitTimer = setTimeout(commitPending, 600);
+}
+
+function commitPending() {
+  clearTimeout(commitTimer);
+  if (!pendingBefore) return;
+  const cur = serializeModel();
+  if (cur !== pendingBefore) {
+    undoStack.push(pendingBefore);
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack = [];
+    committedSnapshot = cur;
+  }
+  pendingBefore = null;
+  updateUndoRedoButtons();
+}
+
+function restoreSnapshot(snap) {
+  state.model = JSON.parse(snap);
+  state.model.namespace = state.model.namespace || 'bbb';
+  state.model.block_props = state.model.block_props || {};
+  state.selection = null;
+  committedSnapshot = snap;
+  pendingBefore = null;
+  clearTimeout(commitTimer);
+  renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
+  updateUndoRedoButtons();
+}
+
+function undo() {
+  commitPending();
+  if (!undoStack.length) return;
+  redoStack.push(serializeModel());
+  restoreSnapshot(undoStack.pop());
+}
+
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(serializeModel());
+  restoreSnapshot(redoStack.pop());
+}
+
+function updateUndoRedoButtons() {
+  const u = $('#btn-undo'), r = $('#btn-redo');
+  if (u) u.disabled = !undoStack.length && !pendingBefore;
+  if (r) r.disabled = !redoStack.length;
+}
+
 // -------------------------------------------------------------- selection --
 function selectedCube() {
   if (!state.selection || state.selection.type !== 'cube') return null;
@@ -199,6 +266,7 @@ function draw() {
       ctx.fill();
     }
   }
+  noteMaybeChanged();
 }
 
 function drawGrid(w, h, dark) {
@@ -1006,6 +1074,8 @@ async function exportPng() {
 document.querySelectorAll('#menu-export button').forEach((b) => {
   b.onclick = () => doExport(b.dataset.export);
 });
+$('#btn-undo').onclick = () => undo();
+$('#btn-redo').onclick = () => redo();
 $('#btn-validate').onclick = async () => {
   runValidation();
   try {
@@ -1081,7 +1151,9 @@ $('#btn-theme').onclick = () => {
 window.addEventListener('keydown', (e) => {
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelection(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelection(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); doExport('geometry'); }
   else if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelection(); }
   else if (e.key.startsWith('Arrow') || e.key === 'PageUp' || e.key === 'PageDown') {
@@ -1125,6 +1197,7 @@ updateStatus();
 runValidation();
 initServerStatus();
 draw();
+updateUndoRedoButtons();
 // Best-effort bundled texture so the showcase crate looks right immediately.
 loadTextureFromUrl('examples/textures/crate.png', 'bundled crate', false)
   .catch(() => loadTextureFromUrl('examples/textures/stone.png', 'bundled stone', false).catch(() => {}));
