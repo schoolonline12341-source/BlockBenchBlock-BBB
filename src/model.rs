@@ -2473,20 +2473,20 @@ mod tests {
             .unwrap()
         };
         // Missing size must not become a silent [1,1,1].
-        let err = import_geometry(&wrap(r#"[{"origin":[0,0,0]}]"#)).unwrap_err();
+        let err = import_geometry(&wrap(r#"[{"origin":[0,0,0]}]"#)).err().unwrap();
         assert!(err.contains("missing the required \"size\""), "{}", err);
         // Non-numeric size component.
-        let err = import_geometry(&wrap(r#"[{"origin":[0,0,0],"size":["big",8,8]}]"#)).unwrap_err();
+        let err = import_geometry(&wrap(r#"[{"origin":[0,0,0],"size":["big",8,8]}]"#)).err().unwrap();
         assert!(err.contains("must be an array of three numbers"), "{}", err);
         // Short origin vector.
-        let err = import_geometry(&wrap(r#"[{"origin":[0,0],"size":[1,1,1]}]"#)).unwrap_err();
+        let err = import_geometry(&wrap(r#"[{"origin":[0,0],"size":[1,1,1]}]"#)).err().unwrap();
         assert!(err.contains("origin must be an array of three numbers"), "{}", err);
         // Bones not an array.
         let bad = json::parse(r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.x"},"bones":{"not":"array"}}]}"#).unwrap();
-        let err = import_geometry(&bad).unwrap_err();
+        let err = import_geometry(&bad).err().unwrap();
         assert!(err.contains("\"bones\" must be an array"), "{}", err);
         // Cube not an object.
-        let err = import_geometry(&wrap("[42]")).unwrap_err();
+        let err = import_geometry(&wrap("[42]")).err().unwrap();
         assert!(err.contains("must be an object"), "{}", err);
         // Two geometries: first imported, warning recorded (not silent).
         let two = json::parse(r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.x"},"bones":[{"name":"b","cubes":[{"origin":[0,0,0],"size":[16,16,16]}]}]},{"description":{"identifier":"geometry.second"},"bones":[{"name":"b2","cubes":[{"origin":[0,0,0],"size":[4,4,4]}]}]}]}"#).unwrap();
