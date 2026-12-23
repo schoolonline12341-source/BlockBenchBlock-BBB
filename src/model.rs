@@ -1067,7 +1067,11 @@ pub fn parse_semver(v: &str) -> Option<[i64; 3]> {
         if i > 2 {
             return None;
         }
-        parts[i] = part.parse::<i64>().ok()?;
+        let n: i64 = part.parse().ok()?;
+        if n < 0 {
+            return None;
+        }
+        parts[i] = n;
     }
     if v.split('.').count() != 3 {
         return None;
@@ -1665,8 +1669,9 @@ pub fn build_addon_packs(
     let rp_header = uuid("rp:header");
     let rp_module = uuid("rp:module");
     let json_bytes = |v: &Value| (json::stringify(v, true) + "\n").into_bytes();
-    let min_engine_version = parse_semver(block_def.get("format_version").and_then(|v| v.as_str()).unwrap_or(""))
+    let min_engine_version: [u32; 3] = parse_semver(block_def.get("format_version").and_then(|v| v.as_str()).unwrap_or(""))
         .filter(|fv| cmp_semver(*fv, [1, 26, 0]) >= 0)
+        .map(|fv| [fv[0] as u32, fv[1] as u32, fv[2] as u32])
         .unwrap_or([1, 21, 50]);
 
     let bp_manifest = pack_manifest(
