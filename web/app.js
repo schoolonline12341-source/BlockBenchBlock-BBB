@@ -2022,9 +2022,14 @@ updateUndoRedoButtons();
 if (state._autosaveRestored) toast('Restored your autosaved project — choose a New preset to start fresh.');
 if (state._autosaveTexture) {
   // Restore the autosaved (possibly painted) texture instead of
-  // clobbering it with the bundled showcase texture.
+  // clobbering it with the bundled showcase texture. If it fails
+  // to decode, stay texture-less rather than substituting an
+  // unrelated bundled image.
   loadTextureFromUrl(state._autosaveTexture, 'autosaved texture', false)
-    .catch(() => bindBundledTexture());
-} else {
+    .catch(() => {});
+} else if (!state._autosaveRestored) {
+  // First run only: a restored autosave with no texture means the
+  // user cleared it (or started a slab) — keep "no texture" on
+  // reload instead of binding the crate showcase texture to it.
   bindBundledTexture();
 }
