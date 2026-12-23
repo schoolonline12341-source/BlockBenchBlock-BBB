@@ -1492,10 +1492,6 @@ pub fn placeholder_png() -> Vec<u8> {
 /// The two inner packs of a block add-on: file lists for the behavior pack
 /// and resource pack (each a stored ZIP with manifest.json at the root).
 pub struct AddonPacks {
-    pub identifier: String,
-    pub short: String,
-    pub namespace: String,
-    pub version: [u32; 3],
     pub bp_name: String,
     pub rp_name: String,
     pub bp: Vec<(String, Vec<u8>)>,
@@ -1615,10 +1611,6 @@ pub fn build_addon_packs(
     ];
 
     Ok(AddonPacks {
-        identifier,
-        short: short.clone(),
-        namespace: ns,
-        version,
         bp_name: format!("{}_bp.mcpack", short),
         rp_name: format!("{}_rp.mcpack", short),
         bp,
