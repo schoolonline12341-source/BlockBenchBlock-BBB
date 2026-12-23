@@ -1024,6 +1024,23 @@ function setTexture(img, sourceLabel) {
   draw();
 }
 
+// Drop the bound texture entirely (image, painted pixels, preview). Used
+// when starting a NEW model: the previous model's texture must not carry
+// over and silently rebind to the new preset's UVs (BBB_RECHECK item 2).
+function clearTextureState() {
+  state.textureImg = null;
+  state.textureRgba = null;
+  paintingCanvas = null;
+  const preview = $('#texture-img');
+  if (preview) {
+    preview.hidden = true;
+    preview.style.cursor = '';
+  }
+  const none = $('#texture-none');
+  if (none) none.hidden = false;
+  updateTextureMeta();
+}
+
 function updateTextureMeta(sourceLabel) {
   const m = state.model;
   const tex = state.textureImg
@@ -1322,6 +1339,7 @@ function buildNewMenu() {
     b.onclick = () => {
       try { localStorage.removeItem(AUTOSAVE_KEY); } catch {}
       state.model = PRESETS[name]();
+      clearTextureState();
       state.selection = null;
       closeMenus();
       renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
