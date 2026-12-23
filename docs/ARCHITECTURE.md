@@ -48,6 +48,15 @@ fast-starting binary with no runtime dependencies.
 ## Coordinate & UV conventions (both implementations)
 
 - Model units: 16 = 1 block; cube `origin` is the lower corner; +Y up.
+  X/Z are centred on the block (full block: x/z ∈ [−8, 8], y ∈ [0, 16]),
+  matching Blockbench's `bedrock_block` export (`centered_grid`).
+- Visible bounds are auto-expanded on export with Blockbench's
+  `calculateVisibleBox` algorithm (never shrunk); see `autoVisibleBounds`.
+- Per-face UVs support `uv_rotation` (multiples of 90°) and
+  `material_instance`; cube `inflate`/`mirror` inherit from their bone on
+  import, and export writes cube `mirror` only when it differs from the bone.
+- Collision/selection boxes in the block definition and the `.voxel.json`
+  export are derived from the model bounds, clamped to the block volume.
 - Faces: north −Z, south +Z, west −X, east +X, up +Y, down −Y. Face corners
   are ordered so UV (0,0) is upper-left **when looking at the face from
   outside** (per Microsoft's schema wording) — textures read correctly in-game.

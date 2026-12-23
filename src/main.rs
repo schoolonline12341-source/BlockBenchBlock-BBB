@@ -28,7 +28,7 @@ COMMANDS:
   info <path.geo.json> [--json]
       Print bones/cubes/faces/bounds summary.
   export <path.geo.json> [--out DIR] [--format-version 1.12.0]
-      Write <name>.geo.json, <name>.blocks.json, <name>.block.json, en_US.lang.
+      Write <name>.geo.json, <name>.blocks.json, <name>.block.json, en_US.lang, <name>.voxel.json.
   render <path.geo.json> [--texture tex.png] [--out preview.png]
          [--size 512] [--yaw 45] [--pitch 35.264]
       Render a textured isometric PNG preview (pure-Rust rasterizer).
@@ -294,12 +294,13 @@ fn cmd_export(args: &[String]) -> i32 {
     }
     let fv = flag(args, "--format-version");
     let short = model::short_name(&m.identifier);
-    let (blocks, blockdef, lang) = model::export_snippets(&m, None, None, None);
+    let (blocks, blockdef, lang, voxel) = model::export_snippets(&m, None, None, None);
     let files: Vec<(String, String)> = vec![
         (format!("{}.geo.json", short), json::stringify(&model::export_geometry(&m, fv), true) + "\n"),
         (format!("{}.blocks.json", short), json::stringify(&blocks, true) + "\n"),
         (format!("{}.block.json", short), json::stringify(&blockdef, true) + "\n"),
         ("en_US.lang".to_string(), lang + "\n"),
+        (format!("{}.voxel.json", short), json::stringify(&voxel, true) + "\n"),
     ];
     for (name, content) in files {
         let dest = Path::new(out_dir).join(&name);

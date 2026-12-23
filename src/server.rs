@@ -293,7 +293,7 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                     let tex = payload.get("texture").and_then(|v| v.as_str());
                     let sound = payload.get("sound").and_then(|v| v.as_str());
                     let display = payload.get("displayName").and_then(|v| v.as_str());
-                    let (blocks, blockdef, lang) = model::export_snippets(&model_v, tex, sound, display);
+                    let (blocks, blockdef, lang, voxel) = model::export_snippets(&model_v, tex, sound, display);
                     respond_json(
                         stream,
                         200,
@@ -302,6 +302,7 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                             ("blocks_json_entry", blocks),
                             ("block_definition", blockdef),
                             ("lang_entry", Value::Str(lang)),
+                            ("voxel_shape", voxel),
                         ]),
                     );
                 }

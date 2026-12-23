@@ -59,6 +59,37 @@ no animation of its own), Java/OptiFine/entity formats, plugins, marketplace,
 accounts. The timeline in Blockbench exists for entities; for blocks it is dead
 weight, and omitting it is a feature of this recreation.
 
+## Upstream source study (Blockbench itself, v5.2.4)
+
+Blockbench is open source, so the second pass studied the upstream code directly:
+`JannisX11/blockbench` @ `a9603c8` (v5.2.4), files `js/formats/bedrock/bedrock.js`
+(the shared Bedrock codec + the `bedrock_block` format definition),
+`js/formats/bedrock/bedrock_voxel_shape.ts` (collision/selection boxes),
+`js/outliner/types/cube.js` (UV modes), `js/io/project.ts` (defaults) and
+`lang/en.json` (format info strings).
+
+> **License boundary:** upstream Blockbench is GPL-3.0. BBB is MIT. Nothing was
+> copied; the study only extracted *format behaviour* (facts: coordinate
+> conversions, defaults, limits, export structure) and reimplemented it
+> clean-room in BBB's own code, with the upstream file/function named as the
+> evidence where it matters.
+
+Findings that changed BBB (each verified against the upstream code):
+
+| Upstream behaviour | Where | BBB alignment |
+|---|---|---|
+| Block coords centred: X/Z −8…8, Y 0…16 (`centered_grid`, X-mirrored cube/pivot/rotation export) | `bedrock_block` format + `parseCube`/`compileCube` negating X and X/Y rotations | Presets/examples/viewport/validator now use centred file coords; BBB's rotation order (X→Y→Z, three.js `ZYX`) matches upstream's negated-angle composition |
+| Size limit: 30 units span, centre off-centre ≤ 7 (`cube_size_limiter`, box marker 30) | `block_format.cube_size_limiter`; `format.bedrock_block.info.size_limit` | Validator `BBB021` rewritten to those numbers |
+| Visible bounds auto-computed, nevershrunk (`calculateVisibleBox`, +8 shift; default box `[1,1,0]`) | `bedrock.js` `calculateVisibleBox()` | `autoVisibleBounds` on export; reproduces upstream's sushi-tutorial numbers (2 / 2.5 / 0.75) for a full block |
+| Cube `inflate` inherits bone `inflate`; cube `mirror` inherits bone `mirror`; bone mirror written when set; cube mirror written only when it differs from the bone | `parseCube` (`s.inflate ?? bone_data.inflate`), `compileGroup`/`compileCube` | Import resolves inheritance; export mirrors the relative-mirror rule |
+| Per-face `uv_rotation` and `material_instance` supported | `parseCube`/`compileCube` (`face.rotation`, `face.material_name`) | Model, editor UI, renderer sampling, validator `BBB023` |
+| Up/down faces exported flipped (negative `uv_size`) | `compileCube` up/down branch | Preset per-face cubes emit BB-style flipped up/down UVs |
+| Collision/selection boxes generated from bounding-box elements (`origin: [-toX, fromY, fromZ]`) | `bedrock_voxel_shape.ts` | BBB derives a clamped box from model bounds; new voxel-shape export |
+
+Not adopted (out of scope for Bedrock Block here): texture meshes, locators,
+display transforms, animations — upstream gates most of these off for
+`bedrock_block` (`animation_mode: false`), and the rest belong to entities.
+
 ## Limits of this examination
 
 - The web editor is a compiled bundle; per REA practice we did **not** extract

@@ -82,7 +82,7 @@ function viewScale(w, h) {
   return (Math.min(w, h) / 34) * state.zoom;
 }
 
-const TARGET = [8, 8, 8];
+const TARGET = [0, 8, 0]; // block centre in file coords
 function project(p, w, h) {
   const s = viewScale(w, h);
   return projectPoint([p[0] - TARGET[0], p[1] - TARGET[1], p[2] - TARGET[2]], state.yaw, state.pitch, s, w / 2, h / 2);
@@ -207,14 +207,14 @@ function drawGrid(w, h, dark) {
   };
   const minor = dark ? 'rgba(255,255,255,.06)' : 'rgba(30,40,60,.08)';
   const major = dark ? 'rgba(255,255,255,.16)' : 'rgba(30,40,60,.22)';
-  for (let i = -16; i <= 32; i += 4) {
-    line([i, 0, -16], [i, 0, 32], i === 0 || i === 16 ? major : minor);
-    line([-16, 0, i], [32, 0, i], i === 0 || i === 16 ? major : minor);
+  for (let i = -16; i <= 16; i += 4) {
+    line([i, 0, -16], [i, 0, 16], i === 0 || i === 8 || i === -8 ? major : minor);
+    line([-16, 0, i], [16, 0, i], i === 0 || i === 8 || i === -8 ? major : minor);
   }
-  // block boundary footprint
+  // block boundary footprint (file coords: x/z in [-8, 8])
   const bc = dark ? 'rgba(79,156,249,.8)' : 'rgba(47,127,224,.85)';
-  line([0, 0, 0], [16, 0, 0], bc, 1.6); line([16, 0, 0], [16, 0, 16], bc, 1.6);
-  line([16, 0, 16], [0, 0, 16], bc, 1.6); line([0, 0, 16], [0, 0, 0], bc, 1.6);
+  line([-8, 0, -8], [8, 0, -8], bc, 1.6); line([8, 0, -8], [8, 0, 8], bc, 1.6);
+  line([8, 0, 8], [-8, 0, 8], bc, 1.6); line([-8, 0, 8], [-8, 0, -8], bc, 1.6);
   // axes through origin
   line([0, 0, 0], [24, 0, 0], 'rgba(229,83,75,.75)');
   line([0, 0, 0], [0, 24, 0], 'rgba(63,182,139,.75)');
@@ -471,7 +471,7 @@ function renderProps() {
       cube.uv_mode = modeSel.value;
       if (cube.uv_mode === 'per-face' && !cube.faces) {
         cube.faces = {};
-        for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null };
+        for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null, rotation: 0, material_instance: null };
       }
       renderProps(); changed();
     };
@@ -531,6 +531,18 @@ function renderProps() {
         });
         sizeRow.appendChild(sizeWrap);
         props.appendChild(sizeRow);
+        const rotRow = document.createElement('div');
+        rotRow.className = 'prop-row';
+        rotRow.innerHTML = '<label>uv_rotation°</label>';
+        const rotSel = document.createElement('select');
+        rotSel.innerHTML = [0, 90, 180, 270].map((r) => `<option value="${r}" ${(fdata.rotation || 0) === r ? 'selected' : ''}>${r}°</option>`).join('');
+        rotSel.onchange = () => { fdata.rotation = parseInt(rotSel.value, 10); changed(); };
+        rotRow.appendChild(rotSel);
+        props.appendChild(rotRow);
+        props.appendChild(textRow('Material instance', fdata.material_instance || '', (v) => {
+          fdata.material_instance = v || null;
+          changed();
+        }));
       }
     } else {
       props.appendChild(vecRow('Box UV', cube.uv || [0, 0], changed, ['U', 'V']));
@@ -551,6 +563,14 @@ function renderProps() {
     props.appendChild(parentRow);
     props.appendChild(vecRow('Pivot', bone.pivot, changed));
     props.appendChild(vecRow('Rotation°', bone.rotation, changed));
+    const mirrorRow = document.createElement('div');
+    mirrorRow.className = 'checkbox-row';
+    mirrorRow.innerHTML = '<span style="flex:1">Mirror UV (bone)</span>';
+    const bCheck = document.createElement('input');
+    bCheck.type = 'checkbox'; bCheck.checked = !!bone.mirror;
+    bCheck.onchange = () => { bone.mirror = bCheck.checked; changed(); };
+    mirrorRow.appendChild(bCheck);
+    props.appendChild(mirrorRow);
   }
   updateStatus();
 }
@@ -716,7 +736,7 @@ function addCube() {
   const cube = makeCube({ origin: [4, 4, 4], size: [8, 8, 8], uv_mode: bone.cubes[0] ? bone.cubes[0].uv_mode : 'box' });
   if (cube.uv_mode === 'per-face') {
     cube.faces = {};
-    for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null };
+    for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null, rotation: 0, material_instance: null };
   }
   bone.cubes.push(cube);
   select({ type: 'cube', bone: state.model.bones.indexOf(bone), cube: bone.cubes.length - 1 });
@@ -833,6 +853,9 @@ async function doExport(kind) {
     } else if (kind === 'blockdef') {
       download(`${shortName()}.block.json`, JSON.stringify(exportSnippets(model).block_definition, null, 2) + '\n');
       toast('Exported modern block definition (1.21.50+)');
+    } else if (kind === 'voxel') {
+      download(`${shortName()}.voxel.json`, JSON.stringify(exportSnippets(model).voxel_shape, null, 2) + '\n');
+      toast('Exported collision/selection boxes (voxel shape)');
     } else if (kind === 'lang') {
       download('en_US.lang', exportSnippets(model).lang_entry + '\n', 'text/plain');
       toast('Exported .lang entry');

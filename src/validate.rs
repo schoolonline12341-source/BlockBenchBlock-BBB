@@ -123,7 +123,16 @@ pub fn validate(model: &Model) -> Vec<Issue> {
                             );
                         }
                     }
-                    Some((uv, uv_size)) => {
+                    Some(r) => {
+                        let (uv, uv_size) = (r.uv, r.uv_size);
+                        if r.rotation != 0.0 && ((r.rotation % 90.0) + 90.0) % 90.0 != 0.0 {
+                            warn(
+                                "BBB023",
+                                format!("cube \"{}\" face \"{}\" uv_rotation {} is not a multiple of 90", cube.name, FACES[face], r.rotation),
+                                format!("{}.uv.{}", cp, FACES[face]),
+                                &mut issues,
+                            );
+                        }
                         if uv_size[0] == 0.0 || uv_size[1] == 0.0 {
                             err(
                                 "BBB015",
@@ -196,26 +205,38 @@ pub fn validate(model: &Model) -> Vec<Issue> {
     }
 
     if let Some((min, max)) = compute_bounds(model) {
-        if min.iter().any(|v| *v < -16.0) || max.iter().any(|v| *v > 32.0) {
+        // Blockbench's Bedrock Block size limiter: span <= 30 per axis,
+        // centre off-centre by at most 7 from the block centre (0, 8, 0).
+        let span = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+        let centre = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, (min[2] + max[2]) / 2.0];
+        let block_centre = [0.0, 8.0, 0.0];
+        let off_centre = (0..3).map(|i| (centre[i] - block_centre[i]).abs()).fold(0.0f64, f64::max);
+        if span.iter().any(|v| *v > 30.0) || off_centre > 7.0 {
             warn(
                 "BBB021",
                 format!(
-                    "model bounds [{:.1}, {:.1}, {:.1}]..[{:.1}, {:.1}, {:.1}] extend well past a single block; parts may be clipped in-game",
-                    min[0], min[1], min[2], max[0], max[1], max[2]
+                    "model span {:.1}x{:.1}x{:.1} exceeds Blockbench's 30-unit Bedrock Block size limit (centre off-centre by up to 7 allowed; got {:.1})",
+                    span[0], span[1], span[2], off_centre
                 ),
                 "$.bones".to_string(),
                 &mut issues,
             );
         }
-        let w = (max[0] - min[0]).max(max[2] - min[2]);
-        let need_w = w / 16.0;
-        let need_h = (max[1] - min[1]) / 16.0;
-        if model.visible_bounds_width < need_w || model.visible_bounds_height < need_h {
+        // Visible bounds using Blockbench's calculateVisibleBox maths.
+        let smin = [min[0] + 8.0, min[1] + 8.0, min[2] + 8.0];
+        let smax = [max[0] + 8.0, max[1] + 8.0, max[2] + 8.0];
+        let radius = smax[0].max(smax[2]).max(-smin[0]).max(-smin[2]);
+        let need_w = ((radius * 2.0) / 16.0).ceil();
+        let need_y_min = (min[1] / 16.0).floor();
+        let need_y_max = (max[1] / 16.0).ceil();
+        let (u_w, u_h) = (model.visible_bounds_width, model.visible_bounds_height);
+        let u_off = model.visible_bounds_offset[1];
+        if u_w < need_w || u_off - u_h / 2.0 > need_y_min || u_off + u_h / 2.0 < need_y_max {
             warn(
                 "BBB022",
                 format!(
-                    "visible_bounds {}x{} may clip the model (needs ~{:.2}x{:.2})",
-                    model.visible_bounds_width, model.visible_bounds_height, need_w, need_h
+                    "visible_bounds {}x{} (offset y {}) may clip the model (needs width {}, y range {}..{}); export auto-expands these",
+                    u_w, u_h, u_off, need_w, need_y_min, need_y_max
                 ),
                 "$.visible_bounds".to_string(),
                 &mut issues,

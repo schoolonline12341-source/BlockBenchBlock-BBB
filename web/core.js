@@ -7,8 +7,10 @@
 // exactly so headless renders/exports match the browser editor; the Node
 // tests in tests/core.test.mjs pin the behaviour of this file.
 //
-// Coordinate system (Minecraft Bedrock geometry):
+// Coordinate system (Minecraft Bedrock geometry, as exported by Blockbench):
 //   origin = lower corner of a cube, +Y up, 16 units = 1 block.
+//   X/Z are centred on the block: a full block spans x/z in [-8, 8] and
+//   y in [0, 16] (Blockbench's `centered_grid` + X-mirrored export).
 //   faces: north=-Z, south=+Z, west=-X, east=+X, up=+Y, down=-Y.
 //   Texture must read correctly when viewed from outside the face
 //   (this follows the Microsoft geometry 1.12.0 schema descriptions).
@@ -70,6 +72,7 @@ export function makeBone(over = {}) {
   return {
     name: over.name || 'bb_main',
     parent: over.parent || null,
+    mirror: !!over.mirror,
     pivot: cloneVec(over.pivot || [0, 0, 0]),
     rotation: cloneVec(over.rotation || [0, 0, 0]),
     cubes: over.cubes || [],
@@ -84,8 +87,8 @@ export function makeModel(over = {}) {
     texture_width: over.texture_width || 16,
     texture_height: over.texture_height || 16,
     visible_bounds_width: over.visible_bounds_width ?? 2,
-    visible_bounds_height: over.visible_bounds_height ?? 2,
-    visible_bounds_offset: cloneVec(over.visible_bounds_offset || [0, 0, 0]),
+    visible_bounds_height: over.visible_bounds_height ?? 2.5,
+    visible_bounds_offset: cloneVec(over.visible_bounds_offset || [0, 0.75, 0]),
     bones: Array.isArray(over.bones) ? over.bones : [makeBone({ cubes: [makeCube()] })],
   };
 }
@@ -95,7 +98,12 @@ export function makeModel(over = {}) {
 function fullFaceCube(over) {
   const cube = makeCube({ ...over, uv_mode: 'per-face' });
   cube.faces = {};
-  for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null };
+  for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null, rotation: 0, material_instance: null };
+  // Blockbench exports up/down faces flipped (origin at the far corner,
+  // negative uv_size); match that convention for preset cubes.
+  const [w, , d] = cube.size;
+  cube.faces.up = { uv: [w, d], uv_size: [-w, -d], rotation: 0, material_instance: null };
+  cube.faces.down = { uv: [w, d], uv_size: [-w, -d], rotation: 0, material_instance: null };
   return cube;
 }
 
@@ -104,13 +112,13 @@ export const PRESETS = {
   full() {
     return makeModel({
       identifier: 'geometry.full_block',
-      bones: [makeBone({ cubes: [fullFaceCube({ name: 'cube', origin: [0, 0, 0], size: [16, 16, 16] })] })],
+      bones: [makeBone({ cubes: [fullFaceCube({ name: 'cube', origin: [-8, 0, -8], size: [16, 16, 16] })] })],
     });
   },
   slab() {
     return makeModel({
       identifier: 'geometry.slab_block',
-      bones: [makeBone({ cubes: [fullFaceCube({ name: 'slab', origin: [0, 0, 0], size: [16, 8, 16] })] })],
+      bones: [makeBone({ cubes: [fullFaceCube({ name: 'slab', origin: [-8, 0, -8], size: [16, 8, 16] })] })],
     });
   },
   pillar() {
@@ -118,9 +126,9 @@ export const PRESETS = {
       identifier: 'geometry.pillar_block',
       texture_width: 16, texture_height: 16,
       bones: [makeBone({ cubes: [
-        fullFaceCube({ name: 'shaft', origin: [2, 2, 2], size: [12, 12, 12] }),
-        fullFaceCube({ name: 'cap_top', origin: [0, 14, 0], size: [16, 2, 16] }),
-        fullFaceCube({ name: 'cap_bottom', origin: [0, 0, 0], size: [16, 2, 16] }),
+        fullFaceCube({ name: 'shaft', origin: [-6, 2, -6], size: [12, 12, 12] }),
+        fullFaceCube({ name: 'cap_top', origin: [-8, 14, -8], size: [16, 2, 16] }),
+        fullFaceCube({ name: 'cap_bottom', origin: [-8, 0, -8], size: [16, 2, 16] }),
       ] })],
     });
   },
@@ -128,9 +136,9 @@ export const PRESETS = {
     return makeModel({
       identifier: 'geometry.stairs_block',
       bones: [makeBone({ cubes: [
-        fullFaceCube({ name: 'step_low', origin: [0, 0, 0], size: [16, 6, 16] }),
-        fullFaceCube({ name: 'step_mid', origin: [0, 6, 4], size: [16, 6, 12] }),
-        fullFaceCube({ name: 'step_high', origin: [0, 12, 8], size: [16, 4, 8] }),
+        fullFaceCube({ name: 'step_low', origin: [-8, 0, -8], size: [16, 6, 16] }),
+        fullFaceCube({ name: 'step_mid', origin: [-8, 6, -4], size: [16, 6, 12] }),
+        fullFaceCube({ name: 'step_high', origin: [-8, 12, 0], size: [16, 4, 8] }),
       ] })],
     });
   },
@@ -141,22 +149,23 @@ export const PRESETS = {
       identifier: 'geometry.crate_block',
       texture_width: 64, texture_height: 64,
       bones: [makeBone({ cubes: [
-        makeCube({ name: 'body', origin: [1, 1, 1], size: [14, 14, 14], uv: [0, 0] }),
-        makeCube({ name: 'post_a', origin: [0, 0, 0], size: [3, 16, 3], uv: [32, 0] }),
-        makeCube({ name: 'post_b', origin: [13, 0, 0], size: [3, 16, 3], uv: [32, 0] }),
-        makeCube({ name: 'post_c', origin: [0, 0, 13], size: [3, 16, 3], uv: [32, 0] }),
-        makeCube({ name: 'post_d', origin: [13, 0, 13], size: [3, 16, 3], uv: [32, 0] }),
+        makeCube({ name: 'body', origin: [-7, 1, -7], size: [14, 14, 14], uv: [0, 0] }),
+        makeCube({ name: 'post_a', origin: [-8, 0, -8], size: [3, 16, 3], uv: [32, 0] }),
+        makeCube({ name: 'post_b', origin: [5, 0, -8], size: [3, 16, 3], uv: [32, 0] }),
+        makeCube({ name: 'post_c', origin: [-8, 0, 5], size: [3, 16, 3], uv: [32, 0] }),
+        makeCube({ name: 'post_d', origin: [5, 0, 5], size: [3, 16, 3], uv: [32, 0] }),
         makeCube({
-          name: 'lid', origin: [0, 15, 0], size: [16, 1, 16], uv_mode: 'per-face',
+          name: 'lid', origin: [-8, 15, -8], size: [16, 1, 16], uv_mode: 'per-face',
           faces: {
             north: { uv: [0, 32], uv_size: [16, 1] }, south: { uv: [0, 33], uv_size: [16, 1] },
             east: { uv: [16, 32], uv_size: [16, 1] }, west: { uv: [16, 33], uv_size: [16, 1] },
-            up: { uv: [32, 32], uv_size: [16, 16] }, down: { uv: [48, 32], uv_size: [16, 16] },
+            // Blockbench exports up/down with flipped (negative) uv_size.
+            up: { uv: [48, 48], uv_size: [-16, -16] }, down: { uv: [64, 48], uv_size: [-16, -16] },
           },
         }),
         makeCube({
-          name: 'handle', origin: [5.5, 15, 7], size: [5, 1.5, 2],
-          pivot: [8, 15.5, 8], rotation: [0, 0, 45], uv: [0, 48],
+          name: 'handle', origin: [-2.5, 15, -1], size: [5, 1.5, 2],
+          pivot: [0, 15.5, 0], rotation: [0, 0, 45], uv: [0, 48],
         }),
       ] })],
     });
@@ -174,8 +183,8 @@ export const PRESETS = {
     return makeModel({
       identifier: 'geometry.cross_block',
       bones: [makeBone({ cubes: [
-        plate('plate_x', [7.5, 0, 0], [1, 16, 16]),
-        plate('plate_z', [0, 0, 7.5], [16, 16, 1]),
+        plate('plate_x', [-0.5, 0, -8], [1, 16, 16]),
+        plate('plate_z', [-8, 0, -0.5], [16, 16, 1]),
       ] })],
     });
   },
@@ -215,9 +224,10 @@ export function resolveFaceUv(cube, face) {
     const f = cube.faces && cube.faces[face];
     if (!f) return null;
     const uv_size = f.uv_size ? cloneVec(f.uv_size) : defaultFaceUvSize(cube.size, face);
-    return { uv: cloneVec(f.uv || [0, 0]), uv_size };
+    return { uv: cloneVec(f.uv || [0, 0]), uv_size, rotation: f.rotation || 0, material_instance: f.material_instance || null };
   }
-  return boxUvRects(cube.size, cube.uv || [0, 0])[face];
+  const r = boxUvRects(cube.size, cube.uv || [0, 0])[face];
+  return { uv: r.uv, uv_size: r.uv_size, rotation: 0, material_instance: null };
 }
 
 // Axis-aligned face corners (before any rotation/inflate application by the
@@ -415,6 +425,9 @@ export function validateModel(model) {
           if (cube.uv_mode === 'per-face') warn('BBB014', `cube "${cube.name}" omits face "${face}"; it will not be drawn`, `${cp}.uv.${face}`);
           continue;
         }
+        if (r.rotation && ((r.rotation % 90) + 90) % 90 !== 0) {
+          warn('BBB023', `cube "${cube.name}" face "${face}" uv_rotation ${r.rotation} is not a multiple of 90`, `${cp}.uv.${face}`);
+        }
         if (r.uv_size[0] === 0 || r.uv_size[1] === 0) {
           err('BBB015', `cube "${cube.name}" face "${face}" uv_size must not be zero`, `${cp}.uv.${face}`);
         }
@@ -457,14 +470,26 @@ export function validateModel(model) {
   const bounds = computeBounds(model);
   if (bounds) {
     const { min, max } = bounds;
-    if (min.some((v) => v < -16) || max.some((v, i) => v > (i === 1 ? 32 : 32))) {
-      warn('BBB021', `model bounds [${min.map((v) => +v.toFixed(1))}]..[${max.map((v) => +v.toFixed(1))}] extend well past a single block; parts may be clipped in-game`, '$.bones');
+    // Blockbench's Bedrock Block size limiter: total span <= 30 units per
+    // axis, and the model's centre may be off-centre by at most 7 units
+    // from the block centre (0, 8, 0 in file coordinates).
+    const span = [0, 1, 2].map((i) => max[i] - min[i]);
+    const centre = [0, 1, 2].map((i) => (min[i] + max[i]) / 2);
+    const blockCentre = [0, 8, 0];
+    const offCentre = Math.max(...centre.map((c, i) => Math.abs(c - blockCentre[i])));
+    if (span.some((v) => v > 30) || offCentre > 7) {
+      warn('BBB021', `model span ${span.map((v) => +v.toFixed(1)).join('x')} exceeds Blockbench's 30-unit Bedrock Block size limit (centre off-centre by up to 7 allowed; got ${offCentre.toFixed(1)})`, '$.bones');
     }
-    const w = max[0] - min[0], h = max[1] - min[1];
-    const needW = Math.max(w, max[2] - min[2]) / 16;
-    const needH = h / 16;
-    if ((model.visible_bounds_width ?? 0) < needW || (model.visible_bounds_height ?? 0) < needH) {
-      warn('BBB022', `visible_bounds ${model.visible_bounds_width}x${model.visible_bounds_height} may clip the model (needs ~${needW.toFixed(2)}x${needH.toFixed(2)})`, '$.visible_bounds');
+    // Visible bounds, using Blockbench's calculateVisibleBox maths
+    // (bounds shifted by +8, as in upstream).
+    const smin = min.map((v) => v + 8), smax = max.map((v) => v + 8);
+    const radius = Math.max(smax[0], smax[2], -smin[0], -smin[2]);
+    const needW = Math.ceil((radius * 2) / 16);
+    const needYMin = Math.floor(min[1] / 16), needYMax = Math.ceil(max[1] / 16);
+    const uW = model.visible_bounds_width ?? 0, uH = model.visible_bounds_height ?? 0;
+    const uOff = (model.visible_bounds_offset || [0, 0, 0])[1] || 0;
+    if (uW < needW || uOff - uH / 2 > needYMin || uOff + uH / 2 < needYMax) {
+      warn('BBB022', `visible_bounds ${uW}x${uH} (offset y ${uOff}) may clip the model (needs width ${needW}, y range ${needYMin}..${needYMax}); export auto-expands these`, '$.visible_bounds');
     }
   }
   return issues;
@@ -487,9 +512,12 @@ export function importGeometry(json) {
   const g = list[0];
   const desc = g.description || {};
   const bones = (g.bones || []).map((b, bi) => {
+    const boneMirror = b.mirror === true;
+    const boneInflate = typeof b.inflate === 'number' ? b.inflate : 0;
     const bone = makeBone({
       name: b.name || `bone${bi}`,
       parent: b.parent || null,
+      mirror: boneMirror,
       pivot: numVec(b.pivot, [0, 0, 0]),
       rotation: numVec(b.rotation, [0, 0, 0]),
     });
@@ -500,8 +528,8 @@ export function importGeometry(json) {
         size: numVec(c.size, [1, 1, 1]),
         pivot: c.pivot ? numVec(c.pivot, [0, 0, 0]) : null,
         rotation: numVec(c.rotation, [0, 0, 0]),
-        inflate: typeof c.inflate === 'number' ? c.inflate : 0,
-        mirror: !!c.mirror,
+        inflate: typeof c.inflate === 'number' ? c.inflate : boneInflate,
+        mirror: c.mirror !== undefined ? !!c.mirror : boneMirror,
       });
       if (c.uv && typeof c.uv === 'object' && !Array.isArray(c.uv)) {
         cube.uv_mode = 'per-face';
@@ -511,6 +539,8 @@ export function importGeometry(json) {
             cube.faces[f] = {
               uv: numVec(c.uv[f].uv, [0, 0]),
               uv_size: c.uv[f].uv_size ? numVec(c.uv[f].uv_size, defaultFaceUvSize(cube.size, f)) : null,
+              rotation: c.uv[f].uv_rotation || 0,
+              material_instance: c.uv[f].material_instance || null,
             };
           }
         }
@@ -527,8 +557,8 @@ export function importGeometry(json) {
     texture_width: desc.texture_width || 16,
     texture_height: desc.texture_height || 16,
     visible_bounds_width: desc.visible_bounds_width ?? 2,
-    visible_bounds_height: desc.visible_bounds_height ?? 2,
-    visible_bounds_offset: numVec(desc.visible_bounds_offset, [0, 0, 0]),
+    visible_bounds_height: desc.visible_bounds_height ?? 2.5,
+    visible_bounds_offset: numVec(desc.visible_bounds_offset, [0, 0.75, 0]),
     bones,
   });
 }
@@ -540,10 +570,32 @@ function cleanNum(n) {
 }
 const cleanVec = (v) => v.map(cleanNum);
 
+// Blockbench's calculateVisibleBox: expands (never shrinks) the user's
+// visible bounds so the exported box covers the whole model. Bounds are
+// shifted by +8 exactly as upstream does.
+export function autoVisibleBounds(model) {
+  const userW = model.visible_bounds_width ?? 0;
+  const userH = model.visible_bounds_height ?? 0;
+  const userOff = (model.visible_bounds_offset || [0, 0, 0])[1] || 0;
+  const bounds = computeBounds(model);
+  if (!bounds) return { width: userW, height: userH, offsetY: userOff };
+  const { min, max } = bounds;
+  const smin = min.map((v) => v + 8), smax = max.map((v) => v + 8);
+  const radius = Math.max(smax[0], smax[2], -smin[0], -smin[2]);
+  const width = Math.max(Math.ceil((radius * 2) / 16), userW);
+  let yMin = Math.min(Math.floor(smin[1] / 16), userOff - userH / 2);
+  let yMax = Math.max(Math.ceil(smax[1] / 16), userOff + userH / 2);
+  if (!Number.isFinite(yMin)) yMin = 0;
+  if (!Number.isFinite(yMax)) yMax = 0;
+  return { width, height: yMax - yMin, offsetY: (yMax + yMin) / 2 };
+}
+
 export function exportGeometry(model, formatVersion) {
+  const vb = autoVisibleBounds(model);
   const bones = model.bones.map((b) => {
     const bone = { name: b.name };
     if (b.parent) bone.parent = b.parent;
+    if (b.mirror) bone.mirror = true;
     bone.pivot = cleanVec(b.pivot || [0, 0, 0]);
     const rot = cleanVec(b.rotation || [0, 0, 0]);
     if (rot.some((v) => v !== 0)) bone.rotation = rot;
@@ -560,13 +612,15 @@ export function exportGeometry(model, formatVersion) {
         cube.rotation = crot;
       }
       if (c.inflate) cube.inflate = cleanNum(c.inflate);
-      if (c.mirror) cube.mirror = true;
+      if (!!c.mirror !== !!b.mirror) cube.mirror = !!c.mirror;
       if (c.uv_mode === 'per-face' && c.faces) {
         const uv = {};
         for (const f of FACES) {
           if (c.faces[f]) {
             uv[f] = { uv: cleanVec(c.faces[f].uv || [0, 0]) };
             if (c.faces[f].uv_size) uv[f].uv_size = cleanVec(c.faces[f].uv_size);
+            if (c.faces[f].rotation) uv[f].uv_rotation = cleanNum(c.faces[f].rotation);
+            if (c.faces[f].material_instance) uv[f].material_instance = c.faces[f].material_instance;
           }
         }
         cube.uv = uv;
@@ -584,9 +638,9 @@ export function exportGeometry(model, formatVersion) {
         identifier: model.identifier,
         texture_width: model.texture_width,
         texture_height: model.texture_height,
-        visible_bounds_width: model.visible_bounds_width ?? 2,
-        visible_bounds_height: model.visible_bounds_height ?? 2,
-        visible_bounds_offset: cleanVec(model.visible_bounds_offset || [0, 0, 0]),
+        visible_bounds_width: vb.width,
+        visible_bounds_height: vb.height,
+        visible_bounds_offset: [0, vb.offsetY, cleanVec(model.visible_bounds_offset || [0, 0, 0])[2]],
       },
       bones,
     }],
@@ -595,10 +649,31 @@ export function exportGeometry(model, formatVersion) {
 
 // RP-side snippets: legacy blocks.json entry + modern (1.21.50+) block
 // definition referencing the geometry identifier.
+// Collision/selection box derived from the model bounds, clamped to the
+// block volume [-8,0,-8]..[8,16,8] (Blockbench generates these from its
+// BoundingBox elements; BBB derives a single box from the geometry).
+export function blockBox(model) {
+  const lo = [-8, 0, -8], hi = [8, 16, 8];
+  const b = computeBounds(model);
+  let origin = [...lo], size = [16, 16, 16];
+  if (b) {
+    const mn = b.min.map((v, i) => Math.max(v, lo[i]));
+    const mx = b.max.map((v, i) => Math.min(v, hi[i]));
+    origin = mn.map(cleanNum);
+    size = mn.map((v, i) => cleanNum(Math.max(0, mx[i] - v)));
+  }
+  return { origin, size };
+}
+
 export function exportSnippets(model, opts = {}) {
   const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
   const textureName = opts.texture || short;
   const sound = opts.sound || 'stone';
+  const box = blockBox(model);
+  const voxel_shape = {
+    'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
+    'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
+  };
   return {
     blocks_json_entry: {
       [short]: { textures: textureName, sound },
@@ -612,11 +687,13 @@ export function exportSnippets(model, opts = {}) {
           'minecraft:material_instances': {
             '*': { texture: textureName, render_method: 'opaque' },
           },
-          'minecraft:collision_box': { origin: [-8, 0, -8], size: [16, 16, 16] },
+          'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
+          'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
         },
       },
     },
     lang_entry: `tile.${short}.name=${(opts.displayName || short)}`,
+    voxel_shape,
   };
 }
 
@@ -711,10 +788,21 @@ export function renderPixels(model, texture, opts = {}) {
         const w1 = edge(p2.x, p2.y, p0.x, p0.y, cxp, cyp) / area;
         const w2 = 1 - w0 - w1;
         if (w0 < -0.001 || w1 < -0.001 || w2 < -0.001) continue;
-        const u = w0 * triUv[0][0] + w1 * triUv[1][0] + w2 * triUv[2][0];
-        const v = w0 * triUv[0][1] + w1 * triUv[1][1] + w2 * triUv[2][1];
+        let u = w0 * triUv[0][0] + w1 * triUv[1][0] + w2 * triUv[2][0];
+        let v = w0 * triUv[0][1] + w1 * triUv[1][1] + w2 * triUv[2][1];
         let r, g, b, a;
         if (texture) {
+          if (face.uvRect.rotation && face.uvRect.uv_size[0] !== 0 && face.uvRect.uv_size[1] !== 0) {
+            const [ou, ov] = face.uvRect.uv;
+            const [sw, sh] = face.uvRect.uv_size;
+            let fu = (u - ou) / sw, fv = (v - ov) / sh;
+            const rot = ((Math.round(face.uvRect.rotation) % 360) + 360) % 360;
+            if (rot === 90) [fu, fv] = [1 - fv, fu];
+            else if (rot === 180) [fu, fv] = [1 - fu, 1 - fv];
+            else if (rot === 270) [fu, fv] = [fv, 1 - fu];
+            u = ou + fu * sw;
+            v = ov + fv * sh;
+          }
           [r, g, b, a] = sampleTexel(texture, u, v);
           r = Math.round(r * face.shade); g = Math.round(g * face.shade); b = Math.round(b * face.shade);
         } else {

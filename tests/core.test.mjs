@@ -4,6 +4,7 @@ import assert from 'node:assert';
 import {
   PRESETS, validateModel, exportGeometry, importGeometry, computeBounds,
   boxUvRects, resolveFaceUv, renderPixels, FACES, makeModel, makeBone, makeCube,
+  autoVisibleBounds, blockBox, exportSnippets,
 } from '../web/core.js';
 
 let passed = 0;
@@ -19,15 +20,15 @@ ok('all presets validate without errors', () => {
   }
 });
 
-ok('full preset bounds are the unit block', () => {
+ok('full preset bounds are the centred unit block (Bedrock file coords)', () => {
   const b = computeBounds(PRESETS.full());
-  assert.deepEqual(b.min, [0, 0, 0]);
-  assert.deepEqual(b.max, [16, 16, 16]);
+  assert.deepEqual(b.min, [-8, 0, -8]);
+  assert.deepEqual(b.max, [8, 16, 8]);
 });
 
 ok('slab bounds are half height', () => {
   const b = computeBounds(PRESETS.slab());
-  assert.deepEqual(b.max, [16, 8, 16]);
+  assert.deepEqual(b.max, [8, 8, 8]);
 });
 
 ok('box UV unfolding matches Minecraft layout', () => {
@@ -47,7 +48,9 @@ ok('export -> import round-trips the crate preset', () => {
   assert.equal(cubes.length, model.bones[0].cubes.length);
   const lid = cubes.find((c) => c.origin[1] === 15);
   assert.equal(lid.uv_mode, 'per-face');
-  assert.deepEqual(lid.faces.up.uv, [32, 32]);
+  // Blockbench-style flipped up face (negative uv_size)
+  assert.deepEqual(lid.faces.up.uv, [48, 48]);
+  assert.deepEqual(lid.faces.up.uv_size, [-16, -16]);
   const handle = cubes.find((c) => c.rotation[2] === 45);
   assert.ok(handle, 'rotated handle cube survives round-trip');
 });
@@ -101,6 +104,94 @@ ok('software render samples the texture', () => {
   const img = renderPixels(PRESETS.full(), { width: 16, height: 16, data: texData }, { size: 64 });
   const c = (32 * 64 + 32) * 4;
   assert.ok(img.data[c] > 60 && img.data[c + 1] < 60, `center=${img.data[c]},${img.data[c + 1]}`);
+});
+
+ok('visible bounds auto-expand like Blockbench (sushi numbers)', () => {
+  const m = PRESETS.full();
+  m.visible_bounds_width = 1; m.visible_bounds_height = 1; m.visible_bounds_offset = [0, 0, 0];
+  const vb = autoVisibleBounds(m);
+  assert.equal(vb.width, 2);
+  assert.equal(vb.height, 2.5);
+  assert.equal(vb.offsetY, 0.75);
+  const geo = exportGeometry(m);
+  assert.equal(geo['minecraft:geometry'][0].description.visible_bounds_width, 2);
+});
+
+ok('validator enforces the 30-unit size limit (BBB021)', () => {
+  const m = makeModel({ bones: [makeBone({ cubes: [makeCube({ origin: [-20, 0, -8], size: [40, 16, 16] })] })] });
+  assert.ok(validateModel(m).some((i) => i.code === 'BBB021'));
+});
+
+ok('bone inflate is inherited on import; bone mirror round-trips', () => {
+  const file = {
+    format_version: '1.12.0',
+    'minecraft:geometry': [{
+      description: { identifier: 'geometry.legacy', texture_width: 16, texture_height: 16 },
+      bones: [{ name: 'bb_main', pivot: [0, 0, 0], mirror: true, inflate: 0.5,
+        cubes: [{ origin: [-8, 0, -8], size: [16, 16, 16], uv: [0, 0] }] }],
+    }],
+  };
+  const m = importGeometry(file);
+  assert.equal(m.bones[0].mirror, true);
+  assert.equal(m.bones[0].cubes[0].inflate, 0.5);
+  assert.equal(m.bones[0].cubes[0].mirror, true); // inherited effective mirror
+  const geo = exportGeometry(m);
+  assert.equal(geo['minecraft:geometry'][0].bones[0].mirror, true);
+  // cube mirror equals bone mirror -> omitted, like Blockbench compileCube
+  assert.equal(geo['minecraft:geometry'][0].bones[0].cubes[0].mirror, undefined);
+});
+
+ok('uv_rotation and material_instance round-trip', () => {
+  const file = {
+    format_version: '1.12.0',
+    'minecraft:geometry': [{
+      description: { identifier: 'geometry.rot', texture_width: 16, texture_height: 16 },
+      bones: [{ name: 'bb_main', pivot: [0, 0, 0], cubes: [
+        { origin: [-8, 0, -8], size: [16, 16, 16],
+          uv: { north: { uv: [0, 0], uv_size: [16, 16], uv_rotation: 90, material_instance: 'glass' }, up: { uv: [16, 16], uv_size: [16, 16] } } },
+      ] }],
+    }],
+  };
+  const m = importGeometry(file);
+  const face = m.bones[0].cubes[0].faces.north;
+  assert.equal(face.rotation, 90);
+  assert.equal(face.material_instance, 'glass');
+  const geo = exportGeometry(m);
+  assert.equal(geo['minecraft:geometry'][0].bones[0].cubes[0].uv.north.uv_rotation, 90);
+  assert.equal(geo['minecraft:geometry'][0].bones[0].cubes[0].uv.north.material_instance, 'glass');
+  assert.ok(validateModel(m).some((i) => i.code === 'BBB014')); // omitted faces warn
+  const bad = JSON.parse(JSON.stringify(file));
+  bad['minecraft:geometry'][0].bones[0].cubes[0].uv.north.uv_rotation = 45;
+  assert.ok(validateModel(importGeometry(bad)).some((i) => i.code === 'BBB023'));
+});
+
+ok('block box derives collision/selection from bounds, clamped to the block', () => {
+  const box = blockBox(PRESETS.slab());
+  assert.deepEqual(box, { origin: [-8, 0, -8], size: [16, 8, 16] });
+  const vox = exportSnippets(PRESETS.slab()).voxel_shape;
+  assert.deepEqual(vox['minecraft:collision_box'].size, [16, 8, 16]);
+  assert.deepEqual(vox['minecraft:selection_box'].origin, [-8, 0, -8]);
+});
+
+ok('uv_rotation changes the rendered texture orientation', () => {
+  // half-red / half-blue texture; rotating the north face 180 swaps the halves
+  const texData = new Uint8Array(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const i = (y * 16 + x) * 4;
+    texData[i] = x < 8 ? 220 : 30; texData[i + 1] = 30; texData[i + 2] = x < 8 ? 30 : 220; texData[i + 3] = 255;
+  }
+  const tex = { width: 16, height: 16, data: texData };
+  const mk = (rot) => {
+    const m = PRESETS.full();
+    const cube = m.bones[0].cubes[0];
+    cube.faces.south = { uv: [0, 0], uv_size: [16, 16], rotation: rot, material_instance: null };
+    return m;
+  };
+  const a = renderPixels(mk(0), tex, { size: 128, yaw: 0, pitch: 0 });
+  const b = renderPixels(mk(180), tex, { size: 128, yaw: 0, pitch: 0 });
+  const at = (img, x, y) => { const i = (y * 128 + x) * 4; return [img.data[i], img.data[i + 2]]; };
+  const [ar, ab] = at(a, 60, 64), [br, bb] = at(b, 60, 64);
+  assert.ok(ar > ab && br < bb, `rot0=${ar},${ab} rot180=${br},${bb}`);
 });
 
 console.log(`\n${passed} tests passed`);

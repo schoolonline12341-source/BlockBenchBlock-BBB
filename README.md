@@ -69,7 +69,14 @@ A clean-room recreation of the Blockbench *Bedrock Block* workspace:
 - **Validation panel** — live, coded issues (`BBB001`…`BBB022`) explaining exactly
   what Bedrock will reject or clip.
 - **Export menu** — geometry (`.geo.json`), legacy `blocks.json` entry, modern
-  `1.21.50+` block definition, `.lang` entry, copy-to-clipboard, and a server-rendered PNG.
+  `1.21.50+` block definition, `.lang` entry, collision/selection voxel shape,
+  copy-to-clipboard, and a server-rendered PNG.
+- **Blockbench-aligned details** (from studying the upstream `bedrock_block` format):
+  centred coordinates (X/Z −8…8), the 30-unit size limit, auto-expanded visible
+  bounds, bone-inherited inflate/mirror, per-face `uv_rotation` /
+  `material_instance`, and Blockbench-style flipped up/down UVs. See
+  [docs/RESEARCH.md](docs/RESEARCH.md) — upstream is GPL, so behaviour was
+  reimplemented clean-room, with no code copied.
 
 Presets: full block, slab, stairs, pillar, crate (box UV + per-face lid + rotated
 handle), cross plates. Import any Bedrock `.geo.json` (box or per-face UV) by
@@ -82,7 +89,7 @@ drag-and-drop or the Import button. Shortcuts: `Del` delete, `Ctrl+D` duplicate,
 bbb new <path.geo.json> [--preset full|slab|pillar|stairs|crate|cross]
 bbb validate <path.geo.json> [--json]        # exit 1 on errors
 bbb info <path.geo.json> [--json]
-bbb export <path.geo.json> [--out DIR] [--format-version 1.12.0]
+bbb export <path.geo.json> [--out DIR] [--format-version 1.12.0]  # also writes <name>.voxel.json
 bbb render <path.geo.json> [--texture tex.png|tex.ppm] [--out preview.png] [--size N] [--yaw --pitch]
 bbb serve [--bind 127.0.0.1:8080]
 bbb mcp                                      # JSON-RPC tools over stdio
@@ -144,10 +151,14 @@ clean-room) and [Craft Anything](https://github.com/storytold/craft-anything)
    export/import round-trips, rasterizer samples textures); Rust unit tests mirror
    them and add DEFLATE/PNG fixtures decoded from Python-produced files;
    `tools/gen_preview.mjs` renders the examples so output can be eyeballed.
+   A second pass studied the **upstream Blockbench source** (`bedrock_block`
+   format in `js/formats/bedrock/bedrock.js`) and aligned coordinates, limits,
+   visible-bounds maths, UV conventions and voxel-box export to it — see
+   [docs/RESEARCH.md](docs/RESEARCH.md).
 
 ## Status & honest limits
 
-- **Verified in the build sandbox:** JS spec tests (12/12), preview-server API
+- **Verified in the build sandbox:** JS spec tests (18/18), preview-server API
   (health/validate/export/render, traversal rejection), and Rust *syntax* (all
   files parse with tree-sitter-rust). The sandbox had **no Rust toolchain and no
   crates.io access**, so `cargo build`/`cargo test` could not be run there — the

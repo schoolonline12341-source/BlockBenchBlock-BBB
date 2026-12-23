@@ -77,12 +77,13 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "bbb_info" => Ok(model::model_summary_value(&model)),
         "bbb_export" => {
             let fv = args.get("format_version").and_then(|v| v.as_str());
-            let (blocks, blockdef, lang) = model::export_snippets(&model, None, None, None);
+            let (blocks, blockdef, lang, voxel) = model::export_snippets(&model, None, None, None);
             Ok(json::obj(vec![
                 ("geometry", model::export_geometry(&model, fv)),
                 ("blocks_json_entry", blocks),
                 ("block_definition", blockdef),
                 ("lang_entry", Value::Str(lang)),
+                ("voxel_shape", voxel),
             ]))
         }
         "bbb_render" => {

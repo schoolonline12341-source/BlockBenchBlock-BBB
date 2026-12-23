@@ -24,6 +24,10 @@ pub type Vec2 = [f64; 2];
 pub struct FaceUv {
     pub uv: Vec2,
     pub uv_size: Option<Vec2>,
+    /// Per-face UV rotation in degrees (Blockbench `uv_rotation`).
+    pub rotation: f64,
+    /// Optional per-face `material_instance` (Blockbench material_name).
+    pub material_instance: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,8 +72,12 @@ impl Cube {
         c.size = size;
         c.per_face = true;
         for f in c.faces.iter_mut() {
-            *f = Some(FaceUv { uv: [0.0, 0.0], uv_size: None });
+            *f = Some(FaceUv { uv: [0.0, 0.0], uv_size: None, rotation: 0.0, material_instance: None });
         }
+        // Blockbench exports up/down flipped (negative uv_size).
+        let (w, d) = (size[0], size[2]);
+        c.faces[FACE_UP] = Some(FaceUv { uv: [w, d], uv_size: Some([-w, -d]), rotation: 0.0, material_instance: None });
+        c.faces[FACE_DOWN] = Some(FaceUv { uv: [w, d], uv_size: Some([-w, -d]), rotation: 0.0, material_instance: None });
         c
     }
 }
@@ -78,6 +86,7 @@ impl Cube {
 pub struct Bone {
     pub name: String,
     pub parent: Option<String>,
+    pub mirror: bool,
     pub pivot: Vec3,
     pub rotation: Vec3,
     pub cubes: Vec<Cube>,
@@ -104,14 +113,15 @@ impl Default for Model {
             texture_width: 16.0,
             texture_height: 16.0,
             visible_bounds_width: 2.0,
-            visible_bounds_height: 2.0,
-            visible_bounds_offset: [0.0, 0.0, 0.0],
+            visible_bounds_height: 2.5,
+            visible_bounds_offset: [0.0, 0.75, 0.0],
             bones: vec![Bone {
                 name: "bb_main".to_string(),
                 parent: None,
                 pivot: [0.0, 0.0, 0.0],
                 rotation: [0.0, 0.0, 0.0],
                 cubes: vec![Cube::default()],
+                mirror: false,
                 visible: true,
             }],
         }
@@ -181,14 +191,27 @@ pub fn box_uv_rect(size: Vec3, uv: Vec2, face: usize) -> (Vec2, Vec2) {
     }
 }
 
-/// Resolved UV rect = (uv origin, uv_size). None => face omitted.
-pub fn resolve_face_uv(cube: &Cube, face: usize) -> Option<(Vec2, Vec2)> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedUv {
+    pub uv: Vec2,
+    pub uv_size: Vec2,
+    pub rotation: f64,
+    pub material_instance: Option<String>,
+}
+
+/// Resolved UV rect for a face. None => face omitted (per-face mode).
+pub fn resolve_face_uv(cube: &Cube, face: usize) -> Option<ResolvedUv> {
     if cube.per_face {
         let f = cube.faces[face].as_ref()?;
-        let sz = f.uv_size.unwrap_or_else(|| default_face_uv_size(cube.size, face));
-        Some((f.uv, sz))
+        Some(ResolvedUv {
+            uv: f.uv,
+            uv_size: f.uv_size.unwrap_or_else(|| default_face_uv_size(cube.size, face)),
+            rotation: f.rotation,
+            material_instance: f.material_instance.clone(),
+        })
     } else {
-        Some(box_uv_rect(cube.size, cube.uv, face))
+        let (uv, uv_size) = box_uv_rect(cube.size, cube.uv, face);
+        Some(ResolvedUv { uv, uv_size, rotation: 0.0, material_instance: None })
     }
 }
 
@@ -263,6 +286,7 @@ pub struct FaceInstance {
     pub corners: [Vec3; 4],
     pub uv: Vec2,
     pub uv_size: Vec2,
+    pub rotation: f64,
 }
 
 pub fn collect_faces(model: &Model) -> Vec<FaceInstance> {
@@ -278,10 +302,11 @@ pub fn collect_faces(model: &Model) -> Vec<FaceInstance> {
             let eo = effective_origin(cube);
             let es = effective_size(cube);
             for face in 0..6 {
-                let (uv, uv_size) = match resolve_face_uv(cube, face) {
+                let r = match resolve_face_uv(cube, face) {
                     Some(r) => r,
                     None => continue,
                 };
+                let (uv, uv_size) = (r.uv, r.uv_size);
                 let corners = face_corners(eo, es, face).map(|p| cube_point(model, bone, cube, p));
                 out.push(FaceInstance {
                     bone_name: bone.name.clone(),
@@ -290,6 +315,7 @@ pub fn collect_faces(model: &Model) -> Vec<FaceInstance> {
                     corners,
                     uv,
                     uv_size,
+                    rotation: r.rotation,
                 });
             }
         }
@@ -357,6 +383,7 @@ fn std_bone(cubes: Vec<Cube>) -> Bone {
         pivot: [0.0, 0.0, 0.0],
         rotation: [0.0, 0.0, 0.0],
         cubes,
+        mirror: false,
         visible: true,
     }
 }
@@ -368,8 +395,8 @@ fn base(identifier: &str, bones: Vec<Bone>) -> Model {
         texture_width: 16.0,
         texture_height: 16.0,
         visible_bounds_width: 2.0,
-        visible_bounds_height: 2.0,
-        visible_bounds_offset: [0.0, 0.0, 0.0],
+        visible_bounds_height: 2.5,
+        visible_bounds_offset: [0.0, 0.75, 0.0],
         bones,
     }
 }
@@ -390,37 +417,37 @@ pub fn preset(name: &str) -> Option<Model> {
     match name {
         "full" => Some(base(
             "geometry.full_block",
-            vec![std_bone(vec![Cube::full_face("cube", [0.0, 0.0, 0.0], [16.0, 16.0, 16.0])])],
+            vec![std_bone(vec![Cube::full_face("cube", [-8.0, 0.0, -8.0], [16.0, 16.0, 16.0])])],
         )),
         "slab" => Some(base(
             "geometry.slab_block",
-            vec![std_bone(vec![Cube::full_face("slab", [0.0, 0.0, 0.0], [16.0, 8.0, 16.0])])],
+            vec![std_bone(vec![Cube::full_face("slab", [-8.0, 0.0, -8.0], [16.0, 8.0, 16.0])])],
         )),
         "pillar" => Some(base(
             "geometry.pillar_block",
             vec![std_bone(vec![
-                Cube::full_face("shaft", [2.0, 2.0, 2.0], [12.0, 12.0, 12.0]),
-                Cube::full_face("cap_top", [0.0, 14.0, 0.0], [16.0, 2.0, 16.0]),
-                Cube::full_face("cap_bottom", [0.0, 0.0, 0.0], [16.0, 2.0, 16.0]),
+                Cube::full_face("shaft", [-6.0, 2.0, -6.0], [12.0, 12.0, 12.0]),
+                Cube::full_face("cap_top", [-8.0, 14.0, -8.0], [16.0, 2.0, 16.0]),
+                Cube::full_face("cap_bottom", [-8.0, 0.0, -8.0], [16.0, 2.0, 16.0]),
             ])],
         )),
         "stairs" => Some(base(
             "geometry.stairs_block",
             vec![std_bone(vec![
-                Cube::full_face("step_low", [0.0, 0.0, 0.0], [16.0, 6.0, 16.0]),
-                Cube::full_face("step_mid", [0.0, 6.0, 4.0], [16.0, 6.0, 12.0]),
-                Cube::full_face("step_high", [0.0, 12.0, 8.0], [16.0, 4.0, 8.0]),
+                Cube::full_face("step_low", [-8.0, 0.0, -8.0], [16.0, 6.0, 16.0]),
+                Cube::full_face("step_mid", [-8.0, 6.0, -4.0], [16.0, 6.0, 12.0]),
+                Cube::full_face("step_high", [-8.0, 12.0, 0.0], [16.0, 4.0, 8.0]),
             ])],
         )),
         "crate" => {
             let mut m = base(
                 "geometry.crate_block",
                 vec![std_bone(vec![
-                    named("body", [1.0, 1.0, 1.0], [14.0, 14.0, 14.0]),
-                    post("post_a", [0.0, 0.0, 0.0]),
-                    post("post_b", [13.0, 0.0, 0.0]),
-                    post("post_c", [0.0, 0.0, 13.0]),
-                    post("post_d", [13.0, 0.0, 13.0]),
+                    named("body", [-7.0, 1.0, -7.0], [14.0, 14.0, 14.0]),
+                    post("post_a", [-8.0, 0.0, -8.0]),
+                    post("post_b", [5.0, 0.0, -8.0]),
+                    post("post_c", [-8.0, 0.0, 5.0]),
+                    post("post_d", [5.0, 0.0, 5.0]),
                     lid_cube(),
                     handle_cube(),
                 ])],
@@ -431,18 +458,18 @@ pub fn preset(name: &str) -> Option<Model> {
         }
         "cross" => {
             let plate_x = {
-                let mut c = named("plate_x", [7.5, 0.0, 0.0], [1.0, 16.0, 16.0]);
+                let mut c = named("plate_x", [-0.5, 0.0, -8.0], [1.0, 16.0, 16.0]);
                 c.per_face = true;
                 for f in [FACE_NORTH, FACE_SOUTH, FACE_EAST, FACE_WEST] {
-                    c.faces[f] = Some(FaceUv { uv: [0.0, 0.0], uv_size: Some([16.0, 16.0]) });
+                    c.faces[f] = Some(FaceUv { uv: [0.0, 0.0], uv_size: Some([16.0, 16.0]), rotation: 0.0, material_instance: None });
                 }
                 c
             };
             let plate_z = {
-                let mut c = named("plate_z", [0.0, 0.0, 7.5], [16.0, 16.0, 1.0]);
+                let mut c = named("plate_z", [-8.0, 0.0, -0.5], [16.0, 16.0, 1.0]);
                 c.per_face = true;
                 for f in [FACE_NORTH, FACE_SOUTH, FACE_EAST, FACE_WEST] {
-                    c.faces[f] = Some(FaceUv { uv: [0.0, 0.0], uv_size: Some([16.0, 16.0]) });
+                    c.faces[f] = Some(FaceUv { uv: [0.0, 0.0], uv_size: Some([16.0, 16.0]), rotation: 0.0, material_instance: None });
                 }
                 c
             };
@@ -459,23 +486,24 @@ fn post(name: &str, origin: Vec3) -> Cube {
 }
 
 fn lid_cube() -> Cube {
-    let mut c = named("lid", [0.0, 15.0, 0.0], [16.0, 1.0, 16.0]);
+    let mut c = named("lid", [-8.0, 15.0, -8.0], [16.0, 1.0, 16.0]);
     c.per_face = true;
     let set = |c: &mut Cube, face: usize, uv: Vec2, sz: Vec2| {
-        c.faces[face] = Some(FaceUv { uv, uv_size: Some(sz) });
+        c.faces[face] = Some(FaceUv { uv, uv_size: Some(sz), rotation: 0.0, material_instance: None });
     };
     set(&mut c, FACE_NORTH, [0.0, 32.0], [16.0, 1.0]);
     set(&mut c, FACE_SOUTH, [0.0, 33.0], [16.0, 1.0]);
     set(&mut c, FACE_EAST, [16.0, 32.0], [16.0, 1.0]);
     set(&mut c, FACE_WEST, [16.0, 33.0], [16.0, 1.0]);
-    set(&mut c, FACE_UP, [32.0, 32.0], [16.0, 16.0]);
-    set(&mut c, FACE_DOWN, [48.0, 32.0], [16.0, 16.0]);
+    // Blockbench flips up/down UVs (negative uv_size) on export.
+    set(&mut c, FACE_UP, [48.0, 48.0], [-16.0, -16.0]);
+    set(&mut c, FACE_DOWN, [64.0, 48.0], [-16.0, -16.0]);
     c
 }
 
 fn handle_cube() -> Cube {
-    let mut c = named("handle", [5.5, 15.0, 7.0], [5.0, 1.5, 2.0]);
-    c.pivot = Some([8.0, 15.5, 8.0]);
+    let mut c = named("handle", [-2.5, 15.0, -1.0], [5.0, 1.5, 2.0]);
+    c.pivot = Some([0.0, 15.5, 0.0]);
     c.rotation = [0.0, 0.0, 45.0];
     c.uv = [0.0, 48.0];
     c
@@ -524,6 +552,7 @@ pub fn from_editor_value(v: &Value) -> Model {
             let mut bone = Bone {
                 name: get_str(b.get("name"), &format!("bone{}", bi)),
                 parent: b.get("parent").and_then(|p| p.as_str()).map(|s| s.to_string()),
+                mirror: b.get("mirror").and_then(|x| x.as_bool()).unwrap_or(false),
                 pivot: get_vec3(b.get("pivot"), [0.0, 0.0, 0.0]),
                 rotation: get_vec3(b.get("rotation"), [0.0, 0.0, 0.0]),
                 cubes: Vec::new(),
@@ -556,7 +585,9 @@ pub fn from_editor_value(v: &Value) -> Model {
                                     let uv_size = fv.get("uv_size").and_then(|x| x.as_arr()).map(|_| {
                                         get_vec2(fv.get("uv_size"), default_face_uv_size(cube.size, face))
                                     });
-                                    cube.faces[face] = Some(FaceUv { uv, uv_size });
+                                    let rotation = get_num(fv.get("rotation").unwrap_or(&Value::Null), 0.0);
+                                    let material_instance = fv.get("material_instance").and_then(|x| x.as_str()).map(|x| x.to_string());
+                                    cube.faces[face] = Some(FaceUv { uv, uv_size, rotation, material_instance });
                                 }
                             }
                         }
@@ -607,6 +638,12 @@ pub fn to_editor_value(m: &Model) -> Value {
                                 if let Some(sz) = f.uv_size {
                                     fp.push(("uv_size".to_string(), json::num_vec2(sz)));
                                 }
+                                if f.rotation != 0.0 {
+                                    fp.push(("rotation".to_string(), Value::Num(f.rotation)));
+                                }
+                                if let Some(mi) = &f.material_instance {
+                                    fp.push(("material_instance".to_string(), Value::Str(mi.clone())));
+                                }
                                 face_pairs.push((FACES[face].to_string(), Value::Obj(fp)));
                             }
                         }
@@ -623,6 +660,7 @@ pub fn to_editor_value(m: &Model) -> Value {
                     "parent",
                     b.parent.clone().map(Value::Str).unwrap_or(Value::Null),
                 ),
+                ("mirror", Value::Bool(b.mirror)),
                 ("pivot", json::num_vec(b.pivot)),
                 ("rotation", json::num_vec(b.rotation)),
                 ("cubes", Value::Arr(cubes)),
@@ -658,8 +696,8 @@ pub fn import_geometry(json: &Value) -> Result<Model, String> {
         m.texture_width = get_num(d.get("texture_width").unwrap_or(&Value::Null), 16.0);
         m.texture_height = get_num(d.get("texture_height").unwrap_or(&Value::Null), 16.0);
         m.visible_bounds_width = get_num(d.get("visible_bounds_width").unwrap_or(&Value::Null), 2.0);
-        m.visible_bounds_height = get_num(d.get("visible_bounds_height").unwrap_or(&Value::Null), 2.0);
-        m.visible_bounds_offset = get_vec3(d.get("visible_bounds_offset"), [0.0, 0.0, 0.0]);
+        m.visible_bounds_height = get_num(d.get("visible_bounds_height").unwrap_or(&Value::Null), 2.5);
+        m.visible_bounds_offset = get_vec3(d.get("visible_bounds_offset"), [0.0, 0.75, 0.0]);
     }
     m.bones = Vec::new();
     if let Some(bones) = g.get("bones").and_then(|v| v.as_arr()) {
@@ -667,12 +705,15 @@ pub fn import_geometry(json: &Value) -> Result<Model, String> {
             let mut bone = Bone {
                 name: get_str(b.get("name"), &format!("bone{}", bi)),
                 parent: b.get("parent").and_then(|p| p.as_str()).map(|s| s.to_string()),
+                mirror: b.get("mirror").and_then(|x| x.as_bool()).unwrap_or(false),
                 pivot: get_vec3(b.get("pivot"), [0.0, 0.0, 0.0]),
                 rotation: get_vec3(b.get("rotation"), [0.0, 0.0, 0.0]),
                 cubes: Vec::new(),
                 visible: true,
             };
             bone.rotation = get_vec3(b.get("rotation"), [0.0, 0.0, 0.0]);
+            let bone_inflate = get_num(b.get("inflate").unwrap_or(&Value::Null), 0.0);
+            let bone_mirror = bone.mirror;
             if let Some(cubes) = b.get("cubes").and_then(|v| v.as_arr()) {
                 for (ci, c) in cubes.iter().enumerate() {
                     let mut cube = Cube {
@@ -685,8 +726,8 @@ pub fn import_geometry(json: &Value) -> Result<Model, String> {
                             None
                         },
                         rotation: get_vec3(c.get("rotation"), [0.0, 0.0, 0.0]),
-                        inflate: get_num(c.get("inflate").unwrap_or(&Value::Null), 0.0),
-                        mirror: c.get("mirror").and_then(|v| v.as_bool()).unwrap_or(false),
+                        inflate: c.get("inflate").and_then(|v| v.as_num()).unwrap_or(bone_inflate),
+                        mirror: c.get("mirror").and_then(|v| v.as_bool()).unwrap_or(bone_mirror),
                         per_face: false,
                         uv: [0.0, 0.0],
                         faces: [None, None, None, None, None, None],
@@ -704,7 +745,9 @@ pub fn import_geometry(json: &Value) -> Result<Model, String> {
                                     } else {
                                         None
                                     };
-                                    cube.faces[face] = Some(FaceUv { uv, uv_size });
+                                    let rotation = get_num(fv.get("uv_rotation").unwrap_or(&Value::Null), 0.0);
+                                    let material_instance = fv.get("material_instance").and_then(|x| x.as_str()).map(|x| x.to_string());
+                                    cube.faces[face] = Some(FaceUv { uv, uv_size, rotation, material_instance });
                                 }
                             }
                         }
@@ -741,6 +784,28 @@ fn clean2(v: Vec2) -> Vec2 {
     [clean(v[0]), clean(v[1])]
 }
 
+/// Blockbench's `calculateVisibleBox`, adapted to file coordinates:
+/// expands (never shrinks) the user's visible bounds to cover the model.
+/// Bounds are shifted by +8 exactly as upstream does.
+pub fn auto_visible_bounds(m: &Model) -> (f64, f64, f64) {
+    let user_w = m.visible_bounds_width;
+    let user_h = m.visible_bounds_height;
+    let user_off = m.visible_bounds_offset[1];
+    let (min, max) = match compute_bounds(m) {
+        Some(b) => b,
+        None => return (user_w, user_h, user_off),
+    };
+    let smin = [min[0] + 8.0, min[1] + 8.0, min[2] + 8.0];
+    let smax = [max[0] + 8.0, max[1] + 8.0, max[2] + 8.0];
+    let radius = smax[0].max(smax[2]).max(-smin[0]).max(-smin[2]);
+    let width = (((radius * 2.0) / 16.0).ceil()).max(user_w);
+    let mut y_min = (smin[1] / 16.0).floor().min(user_off - user_h / 2.0);
+    let mut y_max = (smax[1] / 16.0).ceil().max(user_off + user_h / 2.0);
+    if !y_min.is_finite() { y_min = 0.0; }
+    if !y_max.is_finite() { y_max = 0.0; }
+    (width, y_max - y_min, (y_max + y_min) / 2.0)
+}
+
 pub fn export_geometry(m: &Model, format_version: Option<&str>) -> Value {
     let bones: Vec<Value> = m
         .bones
@@ -749,6 +814,9 @@ pub fn export_geometry(m: &Model, format_version: Option<&str>) -> Value {
             let mut pairs: Vec<(String, Value)> = vec![("name".to_string(), Value::Str(b.name.clone()))];
             if let Some(parent) = &b.parent {
                 pairs.push(("parent".to_string(), Value::Str(parent.clone())));
+            }
+            if b.mirror {
+                pairs.push(("mirror".to_string(), Value::Bool(true)));
             }
             pairs.push(("pivot".to_string(), json::num_vec(clean3(b.pivot))));
             let brot = clean3(b.rotation);
@@ -776,8 +844,8 @@ pub fn export_geometry(m: &Model, format_version: Option<&str>) -> Value {
                     if clean(c.inflate) != 0.0 {
                         cp.push(("inflate".to_string(), Value::Num(clean(c.inflate))));
                     }
-                    if c.mirror {
-                        cp.push(("mirror".to_string(), Value::Bool(true)));
+                    if c.mirror != b.mirror {
+                        cp.push(("mirror".to_string(), Value::Bool(c.mirror)));
                     }
                     if c.per_face {
                         let mut face_pairs: Vec<(String, Value)> = Vec::new();
@@ -787,6 +855,12 @@ pub fn export_geometry(m: &Model, format_version: Option<&str>) -> Value {
                                     vec![("uv".to_string(), json::num_vec2(clean2(f.uv)))];
                                 if let Some(sz) = f.uv_size {
                                     fp.push(("uv_size".to_string(), json::num_vec2(clean2(sz))));
+                                }
+                                if f.rotation != 0.0 {
+                                    fp.push(("uv_rotation".to_string(), Value::Num(clean(f.rotation))));
+                                }
+                                if let Some(mi) = &f.material_instance {
+                                    fp.push(("material_instance".to_string(), Value::Str(mi.clone())));
                                 }
                                 face_pairs.push((FACES[face].to_string(), Value::Obj(fp)));
                             }
@@ -803,15 +877,16 @@ pub fn export_geometry(m: &Model, format_version: Option<&str>) -> Value {
         })
         .collect();
 
+    let (vb_w, vb_h, vb_off) = auto_visible_bounds(m);
     let desc = json::obj(vec![
         ("identifier", Value::Str(m.identifier.clone())),
         ("texture_width", Value::Num(m.texture_width)),
         ("texture_height", Value::Num(m.texture_height)),
-        ("visible_bounds_width", Value::Num(m.visible_bounds_width)),
-        ("visible_bounds_height", Value::Num(m.visible_bounds_height)),
+        ("visible_bounds_width", Value::Num(vb_w)),
+        ("visible_bounds_height", Value::Num(vb_h)),
         (
             "visible_bounds_offset",
-            json::num_vec(clean3(m.visible_bounds_offset)),
+            json::num_vec([0.0, vb_off, clean(m.visible_bounds_offset[2])]),
         ),
     ]);
     json::obj(vec![
@@ -837,8 +912,27 @@ pub fn short_name(identifier: &str) -> String {
     identifier.strip_prefix("geometry.").unwrap_or(identifier).to_string()
 }
 
-/// (blocks.json entry, modern block definition, .lang line)
-pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, display_name: Option<&str>) -> (Value, Value, String) {
+/// Collision/selection box from model bounds, clamped to the block volume
+/// [-8,0,-8]..[8,16,8] (Blockbench generates these from BoundingBox elements).
+pub fn block_box(m: &Model) -> (Vec3, Vec3) {
+    let lo: Vec3 = [-8.0, 0.0, -8.0];
+    let hi: Vec3 = [8.0, 16.0, 8.0];
+    match compute_bounds(m) {
+        Some((min, max)) => {
+            let mut origin = [0.0; 3];
+            let mut size = [0.0; 3];
+            for i in 0..3 {
+                origin[i] = clean(min[i].max(lo[i]));
+                size[i] = clean((max[i].min(hi[i]) - min[i].max(lo[i])).max(0.0));
+            }
+            (origin, size)
+        }
+        None => (lo, [16.0, 16.0, 16.0]),
+    }
+}
+
+/// (blocks.json entry, modern block definition, .lang line, voxel shape)
+pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, display_name: Option<&str>) -> (Value, Value, String, Value) {
     let short = short_name(&m.identifier);
     let tex = texture.unwrap_or(&short).to_string();
     let snd = sound.unwrap_or("stone").to_string();
@@ -849,6 +943,7 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             ("sound", Value::Str(snd)),
         ]),
     )]);
+    let (box_origin, box_size) = block_box(m);
     let block_def = json::obj(vec![
         ("format_version", Value::Str("1.21.50".to_string())),
         (
@@ -878,8 +973,15 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
                         (
                             "minecraft:collision_box",
                             json::obj(vec![
-                                ("origin", json::num_vec([-8.0, 0.0, -8.0])),
-                                ("size", json::num_vec([16.0, 16.0, 16.0])),
+                                ("origin", json::num_vec(box_origin)),
+                                ("size", json::num_vec(box_size)),
+                            ]),
+                        ),
+                        (
+                            "minecraft:selection_box",
+                            json::obj(vec![
+                                ("origin", json::num_vec(box_origin)),
+                                ("size", json::num_vec(box_size)),
                             ]),
                         ),
                     ]),
@@ -888,7 +990,23 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
         ),
     ]);
     let lang = format!("tile.{}.name={}", short, display_name.unwrap_or(&short));
-    (blocks_entry, block_def, lang)
+    let voxel_shape = json::obj(vec![
+        (
+            "minecraft:collision_box",
+            json::obj(vec![
+                ("origin", json::num_vec(box_origin)),
+                ("size", json::num_vec(box_size)),
+            ]),
+        ),
+        (
+            "minecraft:selection_box",
+            json::obj(vec![
+                ("origin", json::num_vec(box_origin)),
+                ("size", json::num_vec(box_size)),
+            ]),
+        ),
+    ]);
+    (blocks_entry, block_def, lang, voxel_shape)
 }
 
 #[cfg(test)]
@@ -898,8 +1016,8 @@ mod tests {
     #[test]
     fn full_bounds() {
         let (min, max) = compute_bounds(&preset("full").unwrap()).unwrap();
-        assert_eq!(min, [0.0, 0.0, 0.0]);
-        assert_eq!(max, [16.0, 16.0, 16.0]);
+        assert_eq!(min, [-8.0, 0.0, -8.0]);
+        assert_eq!(max, [8.0, 16.0, 8.0]);
     }
 
     #[test]
@@ -922,7 +1040,8 @@ mod tests {
         assert_eq!(back.bones[0].cubes.len(), m.bones[0].cubes.len());
         let lid = back.bones[0].cubes.iter().find(|c| c.origin[1] == 15.0).unwrap();
         assert!(lid.per_face);
-        assert_eq!(lid.faces[FACE_UP].as_ref().unwrap().uv, [32.0, 32.0]);
+        assert_eq!(lid.faces[FACE_UP].as_ref().unwrap().uv, [48.0, 48.0]);
+        assert_eq!(lid.faces[FACE_UP].as_ref().unwrap().uv_size, Some([-16.0, -16.0]));
     }
 
     #[test]
@@ -931,5 +1050,65 @@ mod tests {
             let geo = export_geometry(&preset(name).unwrap(), None);
             assert_eq!(geo.get("format_version").unwrap().as_str(), Some("1.12.0"));
         }
+    }
+
+    #[test]
+    fn visible_bounds_expand_like_blockbench() {
+        let mut m = preset("full").unwrap();
+        m.visible_bounds_width = 1.0;
+        m.visible_bounds_height = 1.0;
+        m.visible_bounds_offset = [0.0, 0.0, 0.0];
+        let (w, h, off) = auto_visible_bounds(&m);
+        assert_eq!((w, h, off), (2.0, 2.5, 0.75));
+    }
+
+    #[test]
+    fn bone_inflate_and_mirror_inheritance() {
+        let file = json::parse(
+            r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.legacy","texture_width":16,"texture_height":16},"bones":[{"name":"bb_main","pivot":[0,0,0],"mirror":true,"inflate":0.5,"cubes":[{"origin":[-8,0,-8],"size":[16,16,16],"uv":[0,0]}]}]}]}"#,
+        )
+        .unwrap();
+        let m = import_geometry(&file).unwrap();
+        assert!(m.bones[0].mirror);
+        assert_eq!(m.bones[0].cubes[0].inflate, 0.5);
+        assert!(m.bones[0].cubes[0].mirror);
+        let geo = export_geometry(&m, None);
+        let bone = &geo.get("minecraft:geometry").unwrap().as_arr().unwrap()[0].get("bones").unwrap().as_arr().unwrap()[0];
+        assert_eq!(bone.get("mirror").unwrap().as_bool(), Some(true));
+        let cube = &bone.get("cubes").unwrap().as_arr().unwrap()[0];
+        assert!(cube.get("mirror").is_none(), "cube mirror omitted when equal to bone like Blockbench");
+    }
+
+    #[test]
+    fn uv_rotation_roundtrip() {
+        let file = json::parse(
+            r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.rot","texture_width":16,"texture_height":16},"bones":[{"name":"bb_main","pivot":[0,0,0],"cubes":[{"origin":[-8,0,-8],"size":[16,16,16],"uv":{"north":{"uv":[0,0],"uv_size":[16,16],"uv_rotation":90,"material_instance":"glass"}}}]}]}]}"#,
+        )
+        .unwrap();
+        let m = import_geometry(&file).unwrap();
+        let face = m.bones[0].cubes[0].faces[FACE_NORTH].as_ref().unwrap();
+        assert_eq!(face.rotation, 90.0);
+        assert_eq!(face.material_instance.as_deref(), Some("glass"));
+        let geo = export_geometry(&m, None);
+        let cube = &geo.get("minecraft:geometry").unwrap().as_arr().unwrap()[0].get("bones").unwrap().as_arr().unwrap()[0].get("cubes").unwrap().as_arr().unwrap()[0];
+        let north = cube.get("uv").unwrap().get("north").unwrap();
+        assert_eq!(north.get("uv_rotation").unwrap().as_num(), Some(90.0));
+        assert_eq!(north.get("material_instance").unwrap().as_str(), Some("glass"));
+    }
+
+    #[test]
+    fn validator_flags_oversize_model() {
+        let mut m = preset("full").unwrap();
+        m.bones[0].cubes[0].origin = [-20.0, 0.0, -8.0];
+        m.bones[0].cubes[0].size = [40.0, 16.0, 16.0];
+        let issues = crate::validate::validate(&m);
+        assert!(issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+    }
+
+    #[test]
+    fn block_box_from_slab_bounds() {
+        let (origin, size) = block_box(&preset("slab").unwrap());
+        assert_eq!(origin, [-8.0, 0.0, -8.0]);
+        assert_eq!(size, [16.0, 8.0, 16.0]);
     }
 }

@@ -101,6 +101,7 @@ pub fn render_pixels(model: &Model, texture: Option<&RgbaImage>, opts: &RenderOp
         face: usize,
         depth: f64,
         shade: f64,
+        rotation: f64,
     }
     let mut faces: Vec<Prepared> = Vec::new();
     for f in collect_faces(model) {
@@ -118,6 +119,7 @@ pub fn render_pixels(model: &Model, texture: Option<&RgbaImage>, opts: &RenderOp
             uv,
             face: f.face,
             depth,
+            rotation: f.rotation,
         });
     }
     faces.sort_by(|a, b| a.depth.partial_cmp(&b.depth).unwrap_or(std::cmp::Ordering::Equal));
@@ -147,8 +149,25 @@ pub fn render_pixels(model: &Model, texture: Option<&RgbaImage>, opts: &RenderOp
                     if w0 < -0.001 || w1 < -0.001 || w2 < -0.001 {
                         continue;
                     }
-                    let u = w0 * f.uv[tri.0][0] + w1 * f.uv[tri.1][0] + w2 * f.uv[tri.2][0];
-                    let v = w0 * f.uv[tri.0][1] + w1 * f.uv[tri.1][1] + w2 * f.uv[tri.2][1];
+                    let mut u = w0 * f.uv[tri.0][0] + w1 * f.uv[tri.1][0] + w2 * f.uv[tri.2][0];
+                    let mut v = w0 * f.uv[tri.0][1] + w1 * f.uv[tri.1][1] + w2 * f.uv[tri.2][1];
+                    if texture.is_some() && f.rotation != 0.0 {
+                        let (ou, ov) = (f.uv[0][0], f.uv[0][1]);
+                        let (sw, sh) = (f.uv[1][0] - f.uv[0][0], f.uv[3][1] - f.uv[0][1]);
+                        if sw != 0.0 && sh != 0.0 {
+                            let mut fu = (u - ou) / sw;
+                            let mut fv = (v - ov) / sh;
+                            let rot = ((f.rotation.round() as i64) % 360 + 360) % 360;
+                            match rot {
+                                90 => { let t = fu; fu = 1.0 - fv; fv = t; }
+                                180 => { fu = 1.0 - fu; fv = 1.0 - fv; }
+                                270 => { let t = fu; fu = fv; fv = 1.0 - t; }
+                                _ => {}
+                            }
+                            u = ou + fu * sw;
+                            v = ov + fv * sh;
+                        }
+                    }
                     let (r, g, b, a) = if let Some(tex) = texture {
                         let s = sample_texel(tex, u, v);
                         (
