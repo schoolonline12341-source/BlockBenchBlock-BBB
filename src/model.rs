@@ -1658,22 +1658,22 @@ pub fn recipe_snippet(m: &Model, namespace: Option<&str>) -> Result<Option<Value
     let identifier = format!("{}:{}", ns, short_name(&m.identifier));
     let count = (m.block_props.recipe_count as i64).clamp(1, 64);
     // Recipe-book unlock (mirrors JS buildRecipe): ingredient | always | none.
-    let mut shaped: Vec<(String, Value)> = vec![
-        ("description".to_string(), json::obj(vec![("identifier", Value::Str(identifier.clone()))])),
-        ("tags".to_string(), Value::Arr(vec![Value::Str("crafting_table".to_string())])),
+    let mut shaped: Vec<(&str, Value)> = vec![
+        ("description", json::obj(vec![("identifier", Value::Str(identifier.clone()))])),
+        ("tags", Value::Arr(vec![Value::Str("crafting_table".to_string())])),
         (
-            "pattern".to_string(),
+            "pattern",
             Value::Arr(recipe_pattern(&m.block_props.recipe_shape).iter().map(|r| Value::Str(r.to_string())).collect()),
         ),
         (
-            "key".to_string(),
+            "key",
             json::obj(vec![(
                 "A",
                 json::obj(vec![("item", Value::Str(m.block_props.recipe_ingredient.clone()))]),
             )]),
         ),
         (
-            "result".to_string(),
+            "result",
             json::obj(vec![
                 ("item", Value::Str(identifier)),
                 ("count", Value::Num(count as f64)),
@@ -1682,12 +1682,12 @@ pub fn recipe_snippet(m: &Model, namespace: Option<&str>) -> Result<Option<Value
     ];
     match m.block_props.recipe_unlock.as_str() {
         "always" => shaped.push((
-            "unlock".to_string(),
+            "unlock",
             Value::Arr(vec![json::obj(vec![("context", Value::Str("AlwaysUnlocked".to_string()))])]),
         )),
         "none" => {}
         _ => shaped.push((
-            "unlock".to_string(),
+            "unlock",
             Value::Arr(vec![json::obj(vec![(
                 "item",
                 Value::Str(m.block_props.recipe_ingredient.clone()),
