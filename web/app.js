@@ -4,7 +4,7 @@ import {
   FACES, PRESETS, presetNames, makeCube, makeBone, validateModel, exportGeometry,
   exportSnippets, importGeometry, collectFaces, computeBounds, modelSummary,
   projectPoint, resolveFaceUv, defaultFaceUvSize, renderPixels, FACE_TINTS, shadeForFace,
-  buildAddon, makeProject, importProject, normalizeModel,
+  buildAddon, makeProject, importProject, normalizeModel, cubePoint, effectiveOrigin, effectiveSize,
 } from './core.js';
 
 // ------------------------------------------------------------- token/API ---
@@ -82,6 +82,7 @@ function noteMaybeChanged() {
   const now = serializeModel();
   if (now === committedSnapshot) return;
   if (!pendingBefore) pendingBefore = committedSnapshot;
+  updateUndoRedoButtons();
   clearTimeout(commitTimer);
   commitTimer = setTimeout(commitPending, 600);
 }
@@ -290,6 +291,7 @@ function draw() {
       ctx.fill();
     }
   }
+  drawHandles(w, h);
   noteMaybeChanged();
 }
 
@@ -341,12 +343,66 @@ function pickCube(mx, my) {
   return null;
 }
 
+
+// Resize handles: six face-centre handles on the selected cube, draggable
+// along the cube's local axes (which may be rotated by cube/bone rotation).
+// Dragging projects the pointer delta onto the handle axis's screen
+// direction; snapping is 0.5 units (Shift: 0.25).
+function cubeHandles(w, h) {
+  const cube = selectedCube(), bone = selectedBone();
+  if (!cube || !bone) return [];
+  const eo = effectiveOrigin(cube), es = effectiveSize(cube);
+  const m = state.model;
+  const out = [];
+  for (let axis = 0; axis < 3; axis++) {
+    for (const sign of [-1, 1]) {
+      const local = [eo[0] + es[0] / 2, eo[1] + es[1] / 2, eo[2] + es[2] / 2];
+      local[axis] = sign < 0 ? eo[axis] - 2 : eo[axis] + es[axis] + 2;
+      const sp = project(cubePoint(m, bone, cube, local), w, h);
+      const local2 = [...local];
+      local2[axis] += sign * 4;
+      const sp2 = project(cubePoint(m, bone, cube, local2), w, h);
+      out.push({ axis, sign, x: sp.x, y: sp.y, ax: sp2.x - sp.x, ay: sp2.y - sp.y });
+    }
+  }
+  return out;
+}
+
+function drawHandles(w, h) {
+  if (!selectedCube()) return;
+  for (const hd of cubeHandles(w, h)) {
+    ctx.beginPath();
+    ctx.arc(hd.x, hd.y, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffb224';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
+
 // --------------------------------------------------------------- pointer ---
 let drag = null;
 canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   canvas.classList.add('dragging');
   const r = canvas.getBoundingClientRect();
+  // resize-handle hit test first (only for the selected cube)
+  {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const px = (e.clientX - r.left) * dpr, py = (e.clientY - r.top) * dpr;
+    const handle = cubeHandles(canvas.width, canvas.height)
+      .find((hd) => (hd.x - px) ** 2 + (hd.y - py) ** 2 <= (10 * dpr) ** 2);
+    const cube = selectedCube();
+    if (handle && cube) {
+      drag = {
+        mode: 'resize', handle, moved: true,
+        startX: e.clientX, startY: e.clientY,
+        startOrigin: [...cube.origin], startSize: [...cube.size],
+      };
+      return;
+    }
+  }
   const hit = pickCube(e.clientX - r.left, e.clientY - r.top);
   drag = {
     mode: hit ? 'move' : 'orbit',
@@ -365,6 +421,32 @@ canvas.addEventListener('pointermove', (e) => {
     state.yaw += dx * 0.45;
     state.pitch = Math.max(-82, Math.min(82, state.pitch + dy * 0.45));
     drag.x = e.clientX; drag.y = e.clientY;
+    draw();
+    return;
+  }
+  if (drag.mode === 'resize') {
+    const cube = selectedCube();
+    if (!cube) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const hd = drag.handle;
+    const dxI = (e.clientX - drag.startX) * dpr, dyI = (e.clientY - drag.startY) * dpr;
+    const denom = hd.ax * hd.ax + hd.ay * hd.ay || 1;
+    const snap = e.shiftKey ? 0.25 : 0.5;
+    const delta = Math.round(((dxI * hd.ax + dyI * hd.ay) / denom) * 4 / snap) * snap;
+    const u = hd.sign > 0 ? delta : -delta; // world units along +axis
+    const s0 = drag.startSize[hd.axis], o0 = drag.startOrigin[hd.axis];
+    if (hd.sign > 0) {
+      cube.size[hd.axis] = Math.max(0.25, s0 + u);
+    } else {
+      let no = o0 + u, ns = s0 - u;
+      if (ns < 0.25) { ns = 0.25; no = o0 + s0 - 0.25; }
+      cube.origin[hd.axis] = no;
+      cube.size[hd.axis] = ns;
+    }
+    drag.x = e.clientX; drag.y = e.clientY;
+    renderProps(false);
+    updateStatus();
+    validateSoon();
     draw();
     return;
   }
