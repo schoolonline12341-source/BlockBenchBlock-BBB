@@ -112,6 +112,13 @@ pub fn validate(model: &Model) -> Vec<Issue> {
                 err("BBB030", format!("{} \"{}\" is invalid (integer 0..100)", label, v), "$.block_props".to_string(), &mut issues);
             }
         }
+        for (v, label) in [(p.light_emission, "light_emission"), (p.light_dampening, "light_dampening")] {
+            if let Some(x) = v {
+                if x.fract() != 0.0 || !(0.0..=15.0).contains(&x) {
+                    err("BBB031", format!("{} \"{}\" is invalid (integer 0..15)", label, x), "$.block_props".to_string(), &mut issues);
+                }
+            }
+        }
         if !p.map_color.is_empty() {
             let ok = p.map_color.len() == 7
                 && p.map_color.starts_with('#')

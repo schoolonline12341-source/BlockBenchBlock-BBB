@@ -691,6 +691,8 @@ function renderBlockProps() {
   wrap.appendChild(optNumRow('Destroy time (s)', p.destroy_time, (v) => { p.destroy_time = v; changed(); }));
   wrap.appendChild(optNumRow('Explosion resistance', p.explosion_resistance, (v) => { p.explosion_resistance = v; changed(); }));
   wrap.appendChild(optNumRow('Friction', p.friction, (v) => { p.friction = v; changed(); }));
+  wrap.appendChild(optNumRow('Light emission', p.light_emission, (v) => { p.light_emission = v; changed(); }));
+  wrap.appendChild(optNumRow('Light dampening', p.light_dampening, (v) => { p.light_dampening = v; changed(); }));
   wrap.appendChild(textRow('Map colour', p.map_color || '', (v) => { p.map_color = v; validateSoon(); }));
   wrap.appendChild(textRow('Sound group', p.sound || 'stone', (v) => { p.sound = v; }));
   wrap.appendChild(checkRow('Flammable', p.flammable, (v) => { p.flammable = v; changed(); }));

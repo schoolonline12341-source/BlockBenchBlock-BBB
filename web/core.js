@@ -444,6 +444,11 @@ export function validateModel(model) {
         err('BBB030', `${label} "${v}" is invalid (integer 0..100)`, '$.block_props');
       }
     }
+    for (const [v, label] of [[p.light_emission, 'light_emission'], [p.light_dampening, 'light_dampening']]) {
+      if (v != null && (!Number.isInteger(v) || v < 0 || v > 15)) {
+        err('BBB031', `${label} "${v}" is invalid (integer 0..15)`, '$.block_props');
+      }
+    }
     if (p.map_color && !/^#[0-9a-fA-F]{6}$/.test(p.map_color)) {
       err('BBB032', `map_color "${p.map_color}" must look like "#RRGGBB"`, '$.block_props.map_color');
     }
@@ -833,6 +838,8 @@ export function exportSnippets(model, opts = {}) {
   }
   if (props.friction != null) components['minecraft:friction'] = props.friction;
   if (props.map_color) components['minecraft:map_color'] = props.map_color;
+  if (props.light_emission != null) components['minecraft:light_emission'] = props.light_emission;
+  if (props.light_dampening != null) components['minecraft:light_dampening'] = props.light_dampening;
   if (props.flammable) {
     components['minecraft:flammable'] = {
       catch_chance_modifier: props.flammable_catch ?? 50,

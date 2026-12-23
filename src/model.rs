@@ -1211,6 +1211,12 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
         if !p.map_color.is_empty() {
             component_pairs.push(("minecraft:map_color".to_string(), Value::Str(p.map_color.clone())));
         }
+        if let Some(v) = p.light_emission {
+            component_pairs.push(("minecraft:light_emission".to_string(), Value::Num(v)));
+        }
+        if let Some(v) = p.light_dampening {
+            component_pairs.push(("minecraft:light_dampening".to_string(), Value::Num(v)));
+        }
         if p.flammable {
             component_pairs.push((
                 "minecraft:flammable".to_string(),
@@ -1805,6 +1811,23 @@ mod tests {
         let issues = crate::validate::validate(&bad);
         assert!(issues.iter().any(|i| i.code == "BBB030"), "{:?}", issues);
         assert!(issues.iter().any(|i| i.code == "BBB032"), "{:?}", issues);
+    }
+
+    #[test]
+    fn light_components_and_range_check() {
+        let mut m = preset("full").unwrap();
+        m.block_props.light_emission = Some(10.0);
+        m.block_props.light_dampening = Some(15.0);
+        let (_, blockdef, _, _) = export_snippets(&m, None, None, None, None).unwrap();
+        let c = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
+        assert_eq!(c.get("minecraft:light_emission").and_then(|v| v.as_num()), Some(10.0));
+        assert_eq!(c.get("minecraft:light_dampening").and_then(|v| v.as_num()), Some(15.0));
+        for bad_v in [16.0, -1.0, 2.5] {
+            let mut bad = preset("full").unwrap();
+            bad.block_props.light_emission = Some(bad_v);
+            let issues = crate::validate::validate(&bad);
+            assert!(issues.iter().any(|i| i.code == "BBB031"), "{}: {:?}", bad_v, issues);
+        }
     }
 
     fn canonical(v: &Value) -> Value {

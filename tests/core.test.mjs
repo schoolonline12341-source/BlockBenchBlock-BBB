@@ -389,6 +389,20 @@ ok('block behaviour components: mining/explosion/friction/map/flammable/sound', 
   assert.ok(codes.includes('BBB032'), codes.join(','));
 });
 
+ok('light components + BBB031 range', () => {
+  const m = PRESETS.full();
+  m.block_props.light_emission = 10;
+  m.block_props.light_dampening = 15;
+  const c = exportSnippets(m).block_definition['minecraft:block'].components;
+  assert.equal(c['minecraft:light_emission'], 10);
+  assert.equal(c['minecraft:light_dampening'], 15);
+  for (const bad of [16, -1, 2.5]) {
+    const b = PRESETS.full();
+    b.block_props.light_emission = bad;
+    assert.ok(validateModel(b).some((i) => i.code === 'BBB031'), String(bad));
+  }
+});
+
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const files = readdirSync(join(root, 'examples')).filter((f) => f.endsWith('.geo.json')).sort();
