@@ -105,6 +105,46 @@ ok('wizard createBlock: guided answers produce a valid model with props set', ()
   assert.throws(() => act('minecraft_block_wizard', 'createBlock').run({}, { preset: 'spaceship' }), /unknown preset/);
 });
 
+ok('wizard rejects invalid render_method values at apply time (not just validation)', () => {
+  assert.throws(
+    () => act('minecraft_block_wizard', 'createBlock').run({}, { name: 'x', render_method: 'banana' }),
+    /invalid render_method "banana"/,
+  );
+  const m = PRESETS.full();
+  assert.throws(
+    () => act('minecraft_block_wizard', 'applySettings').run(m, { render_method: 'banana' }),
+    /invalid render_method/,
+  );
+});
+
+ok('wizard settings prefilled from the model do not overwrite untouched choices', () => {
+  // Simulates the editor form after the fix: fields are prefilled from
+  // the current block_props, so an unchanged Run sends those values
+  // back — alpha_test must survive (previously the plugin defaults
+  // clobbered it to opaque).
+  const cross = act('minecraft_block_wizard', 'createBlock').run({}, { name: 'fern', preset: 'cross' }).model;
+  assert.equal(cross.block_props.render_method, 'alpha_test');
+  const bp = cross.block_props;
+  const prefilled = {
+    render_method: bp.render_method, category: bp.category, sound: bp.sound,
+    name: cross.identifier.replace(/^geometry\./, ''), namespace: cross.namespace,
+  };
+  const r = act('minecraft_block_wizard', 'applySettings').run(cross, prefilled);
+  assert.equal(r.model.block_props.render_method, 'alpha_test');
+  // And sending only the changed field leaves everything else alone.
+  const r2 = act('minecraft_block_wizard', 'applySettings').run(cross, { friction: 0.5 });
+  assert.equal(r2.model.block_props.render_method, 'alpha_test');
+  assert.equal(r2.model.block_props.friction, 0.5);
+});
+
+ok('shape_generator caps radius/height/segments instead of generating warning spam', () => {
+  const gen = act('shape_generator', 'generateShape');
+  assert.throws(() => gen.run(PRESETS.full(), { radius: 100 }), /radius must be <= 14/);
+  assert.throws(() => gen.run(PRESETS.full(), { height: 31 }), /height must be <= 30/);
+  assert.throws(() => gen.run(PRESETS.full(), { segments: 2 }), /segments must be an integer in 3\.\.64/);
+  assert.throws(() => gen.run(PRESETS.full(), { segments: 500 }), /segments must be an integer in 3\.\.64/);
+});
+
 ok('wizard applySettings: changes props only, input untouched', () => {
   const src = PRESETS.full();
   const before = JSON.stringify(src);
@@ -414,6 +454,17 @@ ok('editor + servers + CLI/MCP wiring for plugins is in place', () => {
   // Plugins-check item 3: stitcher picks several files in the editor.
   assert.match(app, /pickStitcherFiles/);
   assert.match(index, /id="file-stitch"[^>]*multiple/);
+  // Plugins-check (1) item 1: wizard settings prefill from the model.
+  assert.match(app, /wizardSettingsPrefill/);
+  assert.match(app, /openPluginParamDialog\(plugin, action, prefill\)/);
+  // Plugins-check (1) item 2: textureImg may be a canvas (no naturalWidth).
+  assert.match(app, /function displayImageSize/);
+  assert.match(app, /naturalWidth \|\|/);
+  assert.doesNotMatch(app, /state\.textureImg\.naturalWidth/);
+  // Plugins-check (1) smalls: render_method is a dropdown; stitcher
+  // toast warns that UVs were not remapped.
+  assert.match(app, /render_method: RENDER_METHODS/);
+  assert.match(app, /UVs and texture size were NOT remapped/);
   const serverRs = readFileSync(join(ROOT, 'src', 'server.rs'), 'utf8');
   assert.match(serverRs, /\/plugins\/manifest\.json/);
   assert.match(serverRs, /\/api\/plugins/);

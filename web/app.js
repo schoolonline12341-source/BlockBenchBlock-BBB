@@ -5,7 +5,7 @@ import {
   exportSnippets, importGeometry, collectFaces, computeBounds, modelSummary,
   projectPoint, resolveFaceUv, defaultFaceUvSize, renderPixels, FACE_TINTS, shadeForFace,
   buildAddon, makeProject, importProject, normalizeModel, cubePoint, effectiveOrigin, effectiveSize,
-  blockBox, cubeBounds,
+  blockBox, cubeBounds, RENDER_METHODS,
 } from './core.js';
 
 // ------------------------------------------------------------- token/API ---
@@ -1002,9 +1002,16 @@ function updateStatus() {
 }
 
 // ----------------------------------------------------------------- texture -
+// state.textureImg may be an <img> (naturalWidth) or a canvas produced by
+// refreshTextureImage (width/height only) — always fall back, or labels
+// and exports read "undefinedxundefined" after a texture plugin ran.
+function displayImageSize(el) {
+  return [el.naturalWidth || el.width || 0, el.naturalHeight || el.height || 0];
+}
+
 function extractRgba(img) {
   const c = document.createElement('canvas');
-  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  [c.width, c.height] = displayImageSize(img);
   const g = c.getContext('2d');
   g.drawImage(img, 0, 0);
   try {
@@ -1044,8 +1051,9 @@ function clearTextureState() {
 
 function updateTextureMeta(sourceLabel) {
   const m = state.model;
+  const [imgW, imgH] = state.textureImg ? displayImageSize(state.textureImg) : [0, 0];
   const tex = state.textureImg
-    ? `${state.textureImg.naturalWidth}×${state.textureImg.naturalHeight}px image${sourceLabel ? ` (${sourceLabel})` : ''}`
+    ? `${imgW}×${imgH}px image${sourceLabel ? ` (${sourceLabel})` : ''}`
     : 'no image bound';
   $('#texture-meta').textContent = `Model UV space: ${m.texture_width}×${m.texture_height} texels · image: ${tex}`;
 }
@@ -1409,6 +1417,7 @@ function applyPluginResult(result) {
 
 // Known-choice params get a <select> instead of free text.
 const PARAM_CHOICES = {
+  render_method: RENDER_METHODS,
   preset: ['full', 'slab', 'pillar', 'stairs', 'crate', 'cross'],
   shape: ['cylinder', 'disc', 'sphere', 'pyramid', 'stairs'],
   plane: ['x', 'y', 'z'],
@@ -1420,7 +1429,11 @@ const PARAM_CHOICES = {
 // field per param, prefilled with its default). Blank fields are
 // omitted from the collected params so plugin defaults apply. Resolves
 // to the params object, or null when cancelled.
-function openPluginParamDialog(plugin, action) {
+// `prefill` overrides the displayed defaults field-by-field (used for
+// wizard applySettings, which must show the *current model's* values —
+// showing plugin defaults instead would silently overwrite choices the
+// user never touched, e.g. a cross block's alpha_test -> opaque).
+function openPluginParamDialog(plugin, action, prefill = {}) {
   return new Promise((resolve) => {
     const backdrop = document.createElement('div');
     backdrop.className = 'plugin-dialog-backdrop';
@@ -1439,46 +1452,47 @@ function openPluginParamDialog(plugin, action) {
     }
     const fields = new Map(); // name -> {input, kind}
     for (const [name, def] of Object.entries(action.params || {})) {
+      const fieldDef = prefill[name] !== undefined ? prefill[name] : def;
       const label = document.createElement('label');
       label.className = 'plugin-field';
       const caption = document.createElement('span');
       let hint = '';
       let input = null;
       let kind = 'text';
-      if (Array.isArray(PARAM_CHOICES[name]) && typeof def === 'string') {
+      if (Array.isArray(PARAM_CHOICES[name]) && typeof fieldDef === 'string') {
         input = document.createElement('select');
         for (const opt of PARAM_CHOICES[name]) {
           const o = document.createElement('option');
           o.value = opt; o.textContent = opt;
           input.appendChild(o);
         }
-        input.value = def;
+        input.value = fieldDef;
         kind = 'choice';
-      } else if (typeof def === 'boolean') {
+      } else if (typeof fieldDef === 'boolean') {
         label.classList.add('plugin-field-check');
         input = document.createElement('input');
         input.type = 'checkbox';
-        input.checked = def;
+        input.checked = fieldDef;
         kind = 'check';
-      } else if (typeof def === 'number') {
+      } else if (typeof fieldDef === 'number') {
         input = document.createElement('input');
-        input.type = 'number'; input.step = 'any'; input.value = String(def);
+        input.type = 'number'; input.step = 'any'; input.value = String(fieldDef);
         kind = 'number';
-      } else if (Array.isArray(def)) {
+      } else if (Array.isArray(fieldDef)) {
         input = document.createElement('input');
-        input.type = 'text'; input.value = def.join(', ');
+        input.type = 'text'; input.value = fieldDef.join(', ');
         hint = 'numbers, comma-separated';
         kind = 'vec';
-      } else if (def && typeof def === 'object') {
+      } else if (fieldDef && typeof fieldDef === 'object') {
         input = document.createElement('input');
-        input.type = 'text'; input.value = JSON.stringify(def);
+        input.type = 'text'; input.value = JSON.stringify(fieldDef);
         hint = 'JSON object';
         kind = 'json';
       } else {
         input = document.createElement('input');
         input.type = 'text';
-        input.value = def == null ? '' : String(def);
-        hint = def === null ? 'blank = omit' : (def === undefined ? 'blank = keep current' : '');
+        input.value = fieldDef == null ? '' : String(fieldDef);
+        hint = fieldDef === null ? 'blank = omit' : (fieldDef === undefined ? 'blank = keep current' : '');
         kind = 'any';
       }
       caption.textContent = hint ? `${name} — ${hint}` : name;
@@ -1554,6 +1568,29 @@ function pluginInputFor(action) {
   throw new Error(`unknown action kind ${action.kind}`);
 }
 
+// Prefill for wizard "Apply wizard settings": the current model's own
+// values, so pressing Run without changes is a no-op instead of
+// overwriting e.g. a cross block's alpha_test with the plugin default
+// opaque (plugins-check item 1).
+function wizardSettingsPrefill(model) {
+  const p = {};
+  const bp = model.block_props || {};
+  for (const k of ['display_name', 'category', 'group', 'hidden_in_commands', 'render_method',
+    'destroy_time', 'explosion_resistance', 'light_emission', 'light_dampening', 'friction',
+    'map_color', 'flammable', 'flammable_catch', 'flammable_destroy', 'sound',
+    'placement_rotation', 'placement_rotation_offset']) {
+    if (bp[k] !== undefined) p[k] = bp[k];
+  }
+  if (bp.recipe) {
+    if (bp.recipe.enabled !== undefined) p.recipe_enabled = bp.recipe.enabled;
+    if (bp.recipe.ingredient !== undefined) p.recipe_ingredient = bp.recipe.ingredient;
+    if (bp.recipe.count !== undefined) p.recipe_count = bp.recipe.count;
+  }
+  p.name = (model.identifier || '').replace(/^geometry\./, '');
+  if (model.namespace) p.namespace = model.namespace;
+  return p;
+}
+
 // Texture Stitcher in the editor: pick several image files, stitch
 // them, and bind the resulting atlas as the current texture.
 async function pickStitcherFiles() {
@@ -1597,10 +1634,13 @@ async function executePluginAction(pluginId, actionMeta) {
       for (const f of files) textures.push(await loadImageRgba(f));
       const result = action.run({ textures }, {});
       applyPluginResult(result);
-      toast(`${result.summary} — bound as the current texture (placements: ${Object.keys(result.placements || {}).join(', ')})`);
+      toast(`${result.summary} — bound as the current texture (placements: ${Object.keys(result.placements || {}).join(', ')}). UVs and texture size were NOT remapped: existing faces will sample different areas of the atlas until you remap their UV rects to the placements.`);
       return result;
     }
-    const params = await openPluginParamDialog(plugin, action);
+    const prefill = (pluginId === 'minecraft_block_wizard' && action.id === 'applySettings')
+      ? wizardSettingsPrefill(state.model)
+      : {};
+    const params = await openPluginParamDialog(plugin, action, prefill);
     if (params === null) return null; // cancelled
     const result = action.run(pluginInputFor(action), params);
     applyPluginResult(result);
@@ -1699,7 +1739,7 @@ async function doExport(kind) {
       let pngBytes = null;
       if (state.textureImg) {
         const c = document.createElement('canvas');
-        c.width = state.textureImg.naturalWidth; c.height = state.textureImg.naturalHeight;
+        [c.width, c.height] = displayImageSize(state.textureImg);
         c.getContext('2d').drawImage(state.textureImg, 0, 0);
         const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
         if (blob) pngBytes = new Uint8Array(await blob.arrayBuffer());
