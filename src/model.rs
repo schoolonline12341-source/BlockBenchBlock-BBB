@@ -93,8 +93,6 @@ pub struct Bone {
     pub visible: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-
 /// An editable Bedrock `{origin, size}` collision/selection box.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditorBox {
