@@ -26,6 +26,27 @@ function checkCount(count) {
   if (!Number.isInteger(count) || count < 1 || count > 100) throw new Error('count must be an integer in 1..100');
 }
 
+// Axis-aligned span of the whole model (unrotated cube boxes; a warning
+// heuristic against Blockbench's 30-unit Bedrock Block limit, BBB021 —
+// rotated cubes can extend a little further, validation still decides).
+function modelSpan(model) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  let found = false;
+  for (const bone of model.bones || []) {
+    for (const cube of bone.cubes || []) {
+      const inf = cube.inflate || 0;
+      for (let i = 0; i < 3; i++) {
+        const lo = (cube.origin?.[i] || 0) - inf;
+        const hi = lo + (cube.size?.[i] || 0) + 2 * inf;
+        if (lo < min[i]) min[i] = lo;
+        if (hi > max[i]) max[i] = hi;
+        found = true;
+      }
+    }
+  }
+  return found ? min.map((v, i) => clean(max[i] - v)) : [0, 0, 0];
+}
+
 export default {
   id: 'repeat_it',
   title: 'Repeat It',
@@ -39,10 +60,10 @@ export default {
       title: 'Repeat cubes with offset',
       kind: 'model',
       description: 'For each target cube (cube_names; empty = every cube), add `count` copies stepped by `offset` (and `rotation_step`) per copy. Copies keep UV/pivot-relative data, names get a _r{i} suffix.',
-      params: { count: 2, offset: [0, 8, 0], rotation_step: [0, 0, 0], cube_names: [] },
+      params: { count: 2, offset: [0, 4, 0], rotation_step: [0, 0, 0], cube_names: [] },
       run(input, params = {}) {
         if (!input || !Array.isArray(input.bones)) throw new Error('repeatCubes needs an editor model ({bones:[...]})');
-        const p = { count: 2, offset: [0, 8, 0], rotation_step: [0, 0, 0], cube_names: [], ...params };
+        const p = { count: 2, offset: [0, 4, 0], rotation_step: [0, 0, 0], cube_names: [], ...params };
         checkCount(p.count);
         const model = clone(input);
         const wanted = Array.isArray(p.cube_names) ? p.cube_names : [];
@@ -68,10 +89,12 @@ export default {
           }
           bone.cubes = [...(bone.cubes || []), ...copies];
         }
+        const span = modelSpan(model);
+        const exceedsLimit = span.some((n) => n > 30);
         return {
           model,
-          report: { copies: added, count: p.count, missingNames: missing },
-          summary: `Repeated cubes: +${added} copie(s) (count ${p.count}, offset ${p.offset.join(', ')})${missing.length ? ` — names not found: ${missing.join(', ')}` : ''}`,
+          report: { copies: added, count: p.count, missingNames: missing, span, exceedsLimit },
+          summary: `Repeated cubes: +${added} copie(s) (count ${p.count}, offset ${p.offset.join(', ')})${missing.length ? ` — names not found: ${missing.join(', ')}` : ''}${exceedsLimit ? ` — WARNING: model span ${span.join('x')} exceeds the 30-unit Bedrock Block limit (BBB021)` : ''}`,
         };
       },
     },
@@ -104,10 +127,12 @@ export default {
           copies.push(copy);
         }
         model.bones = [...model.bones, ...copies];
+        const span = modelSpan(model);
+        const exceedsLimit = span.some((n) => n > 30);
         return {
           model,
-          report: { sourceBone: src.name, bonesAdded: copies.length, cubesPerBone: (src.cubes || []).length },
-          summary: `Repeated bone "${src.name}" ${copies.length} time(s) with offset ${p.offset.join(', ')}`,
+          report: { sourceBone: src.name, bonesAdded: copies.length, cubesPerBone: (src.cubes || []).length, span, exceedsLimit },
+          summary: `Repeated bone "${src.name}" ${copies.length} time(s) with offset ${p.offset.join(', ')}${exceedsLimit ? ` — WARNING: model span ${span.join('x')} exceeds the 30-unit Bedrock Block limit (BBB021)` : ''}`,
         };
       },
     },

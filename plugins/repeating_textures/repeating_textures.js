@@ -28,6 +28,24 @@ function checkTexture(tex) {
 
 const wrap = (v, size) => ((v % size) + size) % size;
 
+// Sign-aware origin wrap: shift `uv` by whole texture sizes so the
+// rect's low corner lands in [0, size). For flipped faces (negative
+// uv_size, e.g. Blockbench's up/down convention where uv is the *far*
+// corner) wrapping uv alone would move the rect to e.g. [0,-16] —
+// outside the texture (BBB016) and visibly different. Anchoring on
+// min(uv, uv+size) keeps the whole rect where it was, mod texture.
+const wrapAxis = (uv, size, tex) => {
+  const lo = Math.min(uv, uv + size);
+  return uv + (wrap(lo, tex) - lo);
+};
+
+function defaultFaceUvSize(cubeSize, face) {
+  const [w, h, d] = cubeSize;
+  if (face === 'north' || face === 'south') return [w, h];
+  if (face === 'east' || face === 'west') return [d, h];
+  return [w, d];
+}
+
 export default {
   id: 'repeating_textures',
   title: 'Repeating Textures',
@@ -69,7 +87,7 @@ export default {
       id: 'wrapModelUVs',
       title: 'Wrap model UV origins',
       kind: 'model',
-      description: 'Wraps every UV origin into [0, texture_width/height) via modulo (uv_size unchanged). Faces whose |uv_size| exceeds the texture in an axis are listed in the report (they still sample outside).',
+      description: 'Wraps every UV origin into the texture via modulo texels (uv_size unchanged), sign-aware for flipped faces (negative uv_size: the low corner is anchored, so up/down rects stay put instead of flipping outside the texture). Faces whose |uv_size| exceeds the texture, or whose rect still lies outside after wrapping, are listed in the report.',
       params: {},
       run(input, params = {}) {
         if (!input || !Array.isArray(input.bones)) throw new Error('wrapModelUVs needs an editor model ({bones:[...]})');
@@ -77,6 +95,7 @@ export default {
         const model = clone(input);
         let wrapped = 0;
         const oversize = [];
+        const stillOutside = [];
         for (const bone of model.bones) {
           for (const cube of bone.cubes || []) {
             if (cube.uv_mode === 'per-face' && cube.faces) {
@@ -84,10 +103,13 @@ export default {
                 const f = cube.faces[face];
                 if (!f) continue;
                 const before = [...(f.uv || [0, 0])];
-                f.uv = [wrap(before[0], tw), wrap(before[1], th)];
+                const sz = f.uv_size ? [...f.uv_size] : defaultFaceUvSize(cube.size || [0, 0, 0], face);
+                f.uv = [wrapAxis(before[0], sz[0], tw), wrapAxis(before[1], sz[1], th)];
                 if (f.uv[0] !== before[0] || f.uv[1] !== before[1]) wrapped++;
-                const sz = f.uv_size || [0, 0];
                 if (Math.abs(sz[0]) > tw || Math.abs(sz[1]) > th) oversize.push(`${bone.name}/${cube.name}:${face}`);
+                const loX = Math.min(f.uv[0], f.uv[0] + sz[0]), hiX = Math.max(f.uv[0], f.uv[0] + sz[0]);
+                const loY = Math.min(f.uv[1], f.uv[1] + sz[1]), hiY = Math.max(f.uv[1], f.uv[1] + sz[1]);
+                if (loX < 0 || loY < 0 || hiX > tw || hiY > th) stillOutside.push(`${bone.name}/${cube.name}:${face}`);
               }
             } else if (Array.isArray(cube.uv)) {
               const before = [...cube.uv];
@@ -98,8 +120,8 @@ export default {
         }
         return {
           model,
-          report: { texture_width: tw, texture_height: th, originsWrapped: wrapped, oversizeFaces: oversize },
-          summary: `Wrapped ${wrapped} UV origin(s) into ${tw}x${th} texture space${oversize.length ? ` (${oversize.length} oversize face(s) still exceed the texture)` : ''}`,
+          report: { texture_width: tw, texture_height: th, originsWrapped: wrapped, oversizeFaces: oversize, stillOutsideFaces: stillOutside },
+          summary: `Wrapped ${wrapped} UV origin(s) into ${tw}x${th} texture space (sign-aware)${oversize.length ? ` (${oversize.length} oversize face(s) exceed the texture)` : ''}${stillOutside.length && !oversize.length ? ` (${stillOutside.length} face(s) still outside after wrapping)` : ''}`,
         };
       },
     },

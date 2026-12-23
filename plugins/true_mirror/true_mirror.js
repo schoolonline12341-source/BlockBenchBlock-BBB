@@ -24,6 +24,14 @@ const PLANES = {
   z: { axis: 2, negateRot: [0, 1] },
 };
 
+// Geometry identity for duplicate detection (name excluded: a mirrored
+// twin that lands exactly on an existing cube is a duplicate whatever
+// it would be called).
+const cubeKey = (c) => JSON.stringify([
+  c.origin, c.size, c.pivot || null, c.rotation || [0, 0, 0],
+  c.uv_mode || 'box', c.uv || null, c.faces || null, c.visible !== false,
+]);
+
 function mirrorCube(cube, plane, at) {
   const { axis, negateRot } = PLANES[plane];
   const c = clone(cube);
@@ -49,7 +57,7 @@ export default {
       id: 'mirrorCubes',
       title: 'Mirror cubes across plane',
       kind: 'model',
-      description: 'plane x/y/z at position `at`; mode "copy" adds mirrored copies (_mirror suffix), mode "replace" mirrors in place. cube_names empty = every cube. UVs are kept (the texture reads mirrored, as a real reflection requires).',
+      description: 'plane x/y/z at position `at`; mode "copy" adds mirrored copies (_mirror suffix), mode "replace" mirrors in place. cube_names empty = every cube. UVs are kept (the texture reads mirrored, as a real reflection requires). A mirrored cube that would exactly duplicate an existing cube is skipped (skippedDuplicates in the report) instead of stacked on top of it.',
       params: { plane: 'x', at: 0, mode: 'copy', cube_names: [] },
       run(input, params = {}) {
         if (!input || !Array.isArray(input.bones)) throw new Error('mirrorCubes needs an editor model ({bones:[...]})');
@@ -62,19 +70,31 @@ export default {
         const taken = new Set();
         for (const b of model.bones) for (const c of b.cubes || []) taken.add(c.name);
         let mirrored = 0;
+        let skippedDuplicates = 0;
         const missing = [];
         for (const bone of model.bones) {
           const additions = [];
-          bone.cubes = (bone.cubes || []).map((cube) => {
+          const existingKeys = new Map(); // geometry key -> index
+          (bone.cubes || []).forEach((c, idx) => { if (!existingKeys.has(cubeKey(c))) existingKeys.set(cubeKey(c), idx); });
+          const additionKeys = new Set();
+          bone.cubes = (bone.cubes || []).map((cube, idx) => {
             if (wanted.length && !wanted.includes(cube.name)) return cube;
-            mirrored++;
             const m = mirrorCube(cube, p.plane, p.at);
+            const key = cubeKey(m);
+            const dupOfOther = existingKeys.has(key) && existingKeys.get(key) !== idx;
+            const dupOfSelf = existingKeys.get(key) === idx; // symmetric cube: mirror == itself
+            if (dupOfOther || dupOfSelf || additionKeys.has(key)) {
+              skippedDuplicates++;
+              return cube;
+            }
+            mirrored++;
             if (p.mode === 'replace') return m;
             let name = `${cube.name}_mirror`, n = 2;
             while (taken.has(name)) name = `${cube.name}_mirror${n++}`;
             taken.add(name);
             m.name = name;
             additions.push(m);
+            additionKeys.add(key);
             return cube;
           });
           bone.cubes = [...bone.cubes, ...additions];
@@ -82,8 +102,8 @@ export default {
         for (const w of wanted) if (!taken.has(w)) missing.push(w);
         return {
           model,
-          report: { plane: p.plane, at: p.at, mode: p.mode, mirrored, missingNames: missing },
-          summary: `Mirrored ${mirrored} cube(s) across ${p.plane}=${p.at} (${p.mode})${missing.length ? ` — names not found: ${missing.join(', ')}` : ''}`,
+          report: { plane: p.plane, at: p.at, mode: p.mode, mirrored, skippedDuplicates, missingNames: missing },
+          summary: `Mirrored ${mirrored} cube(s) across ${p.plane}=${p.at} (${p.mode})${skippedDuplicates ? `, skipped ${skippedDuplicates} exact duplicate(s)` : ''}${missing.length ? ` — names not found: ${missing.join(', ')}` : ''}`,
         };
       },
     },

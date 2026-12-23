@@ -2,6 +2,10 @@
 
 BBB-native reimplementations of 15 Blockbench plugins for Bedrock
 blocks — original, clean-room code written against BBB's own APIs.
+In the editor, the Plugins menu is grouped by plugin and scrollable,
+choosing an action opens a parameter form built from that action's
+declared params (prefilled with defaults), and the Texture Stitcher
+opens a multi-file picker.
 Upstream Blockbench plugins do **not** load in BBB (different host API,
 and their licences differ per author; BBB is MIT, so no upstream code
 was copied — each plugin folder credits its upstream idea and links to

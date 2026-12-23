@@ -368,7 +368,7 @@
             "count": 2,
             "offset": [
               0,
-              8,
+              4,
               0
             ],
             "rotation_step": [
@@ -422,7 +422,7 @@
           "id": "wrapModelUVs",
           "title": "Wrap model UV origins",
           "kind": "model",
-          "description": "Wraps every UV origin into [0, texture_width/height) via modulo (uv_size unchanged). Faces whose |uv_size| exceeds the texture in an axis are listed in the report (they still sample outside).",
+          "description": "Wraps every UV origin into the texture via modulo texels (uv_size unchanged), sign-aware for flipped faces (negative uv_size: the low corner is anchored, so up/down rects stay put instead of flipping outside the texture). Faces whose |uv_size| exceeds the texture, or whose rect still lies outside after wrapping, are listed in the report.",
           "params": {}
         }
       ]
@@ -528,7 +528,7 @@
           "id": "mirrorCubes",
           "title": "Mirror cubes across plane",
           "kind": "model",
-          "description": "plane x/y/z at position `at`; mode \"copy\" adds mirrored copies (_mirror suffix), mode \"replace\" mirrors in place. cube_names empty = every cube. UVs are kept (the texture reads mirrored, as a real reflection requires).",
+          "description": "plane x/y/z at position `at`; mode \"copy\" adds mirrored copies (_mirror suffix), mode \"replace\" mirrors in place. cube_names empty = every cube. UVs are kept (the texture reads mirrored, as a real reflection requires). A mirrored cube that would exactly duplicate an existing cube is skipped (skippedDuplicates in the report) instead of stacked on top of it.",
           "params": {
             "plane": "x",
             "at": 0,

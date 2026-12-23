@@ -47,10 +47,11 @@ Run `node plugins/run.mjs list` to see every plugin/action. Full contract:
 
 ## Editor
 
-The **Plugins** menu in the BBB editor lists this plugin's actions with
-their default params. Clicking a menu item is the local user's consent
-to run it; results apply to the current model/texture and are undoable
-(model changes) in the usual way.
+The **Plugins** menu in the BBB editor groups actions under this plugin's
+name (scrollable menu). Choosing an action opens a small parameter form
+built from the action's declared params, prefilled with defaults (blank =
+plugin default); submitting it is the local user's consent to run. Results
+apply to the current model/texture and are undoable (model changes).
 
 ## Consent rule (applies to every plugin)
 

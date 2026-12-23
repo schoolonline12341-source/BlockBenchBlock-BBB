@@ -31,12 +31,23 @@ function shapeCubes(p) {
   if (p.shape === 'cylinder' || p.shape === 'disc') {
     const h = p.shape === 'disc' ? p.thickness : p.height;
     const segLen = clean((2 * Math.PI * p.radius) / p.segments * 1.05);
+    // A box footprint is unchanged by a 180° turn, so each segment's
+    // Y rotation can be represented modulo 180°. Choose between the
+    // radial orientation (thickness along local X, rotation -a) and
+    // the swapped orientation (segLen along local X, rotation a+90°),
+    // whichever lands within 45° of axis-aligned — Bedrock warns
+    // (BBB013) beyond 45° per axis. The two options differ by 90°
+    // (mod 180°), so one of them always qualifies.
+    const norm180 = (d) => { let x = d; while (x > 90) x -= 180; while (x <= -90) x += 180; return x; };
     for (let i = 0; i < p.segments; i++) {
       const a = (i / p.segments) * Math.PI * 2;
+      const aDeg = a / D2R;
       const px = cx + Math.cos(a) * p.radius, pz = cz + Math.sin(a) * p.radius;
-      const size = [p.thickness, h, segLen];
-      const origin = [px - p.thickness / 2, cy - h / 2, pz - segLen / 2];
-      add(origin, size, { pivot: [px, cy, pz], rotation: [0, clean(-a / D2R + 90), 0] });
+      const thA = norm180(-aDeg), thB = norm180(aDeg + 90);
+      const useB = Math.abs(thB) < Math.abs(thA);
+      const size = useB ? [segLen, h, p.thickness] : [p.thickness, h, segLen];
+      const origin = [px - size[0] / 2, cy - h / 2, pz - size[2] / 2];
+      add(origin, size, { pivot: [px, cy, pz], rotation: [0, clean(useB ? thB : thA), 0] });
     }
   } else if (p.shape === 'sphere') {
     const step = p.step;

@@ -11,7 +11,7 @@ Generates shapes (cylinder, disc, sphere, pyramid, stairs) as BBB cubes.
 
 Builds cube-built shapes into the first bone (or a fresh model with `replace: true`): cylinder/disc (rotated segment cubes about their centre pivots), sphere (step-quantised row boxes), pyramid (stacked shrinking slabs), stairs (ascending steps).
 
-Generated cubes use box UV at [0,0]; size your shape to the 30-unit Bedrock block envelope or BBB024/BBB025 validation will (correctly) complain.
+Generated cubes use box UV at [0,0]; size your shape to the 30-unit Bedrock block envelope or BBB024/BBB025 validation will (correctly) complain. Cylinder/disc segment Y rotations are normalised modulo 180° with width/depth swapped per segment as needed, so every rotation stays within 45° (no BBB013 warnings).
 
 ## Actions (AI-callable)
 
@@ -45,10 +45,11 @@ Run `node plugins/run.mjs list` to see every plugin/action. Full contract:
 
 ## Editor
 
-The **Plugins** menu in the BBB editor lists this plugin's actions with
-their default params. Clicking a menu item is the local user's consent
-to run it; results apply to the current model/texture and are undoable
-(model changes) in the usual way.
+The **Plugins** menu in the BBB editor groups actions under this plugin's
+name (scrollable menu). Choosing an action opens a small parameter form
+built from the action's declared params, prefilled with defaults (blank =
+plugin default); submitting it is the local user's consent to run. Results
+apply to the current model/texture and are undoable (model changes).
 
 ## Consent rule (applies to every plugin)
 

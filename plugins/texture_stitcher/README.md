@@ -11,7 +11,7 @@ Combines several textures into one atlas and reports each placement for UV remap
 
 Shelf-packs several RGBA textures into one atlas in input order and returns exact `placements` ({x,y,width,height} per name) so UVs can be remapped deterministically. Atlas width defaults to a power of two; transparent padding supported.
 
-Editor limitation (honest): the BBB editor binds a single texture, so the Plugins menu entry explains this and points to the runner, which stitches real PNG files headlessly.
+Editor: choosing Stitch in the Plugins menu opens a multi-file picker; the chosen images are stitched (default params) and the atlas becomes the current bound texture, with placement names in the toast. Custom width/padding are available headlessly via the runner.
 
 ## Actions (AI-callable)
 
@@ -45,10 +45,11 @@ Run `node plugins/run.mjs list` to see every plugin/action. Full contract:
 
 ## Editor
 
-The **Plugins** menu in the BBB editor lists this plugin's actions with
-their default params. Clicking a menu item is the local user's consent
-to run it; results apply to the current model/texture and are undoable
-(model changes) in the usual way.
+The **Plugins** menu in the BBB editor groups actions under this plugin's
+name (scrollable menu). Choosing an action opens a small parameter form
+built from the action's declared params, prefilled with defaults (blank =
+plugin default); submitting it is the local user's consent to run. Results
+apply to the current model/texture and are undoable (model changes).
 
 ## Consent rule (applies to every plugin)
 
