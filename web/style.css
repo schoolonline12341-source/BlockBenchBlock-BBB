@@ -71,7 +71,7 @@ button:disabled { opacity: .45; cursor: default; }
 
 /* ---------- layout ---------- */
 #workspace {
-  flex: 1; display: grid; grid-template-columns: 272px 1fr 300px; gap: 8px;
+  flex: 1; display: grid; grid-template-columns: 288px 1fr 300px; gap: 8px;
   padding: 8px; min-height: 0;
 }
 .panel {
@@ -104,10 +104,23 @@ button:disabled { opacity: .45; cursor: default; }
 
 /* ---------- props ---------- */
 .props { padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-.prop-row { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 7px; }
-.prop-row label { color: var(--muted); font-size: 11.5px; }
-.vec3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
-.vec2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.prop-row { display: grid; grid-template-columns: minmax(58px, 78px) minmax(0, 1fr); align-items: center; gap: 7px; }
+.prop-row label { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.vec3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.vec2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+/* Vec inputs are narrow (panel ~270px): let them shrink below intrinsic
+   size, drop the native spin buttons (they ate the value, e.g. "-8"/"16"
+   were clipped), and keep just enough left padding for the axis letter. */
+.vec3 input[type="number"], .vec2 input[type="number"] {
+  min-width: 0; padding-left: 14px; padding-right: 2px; font-size: 12px;
+  -moz-appearance: textfield; appearance: textfield;
+}
+.vec3 input[type="number"]::-webkit-outer-spin-button,
+.vec3 input[type="number"]::-webkit-inner-spin-button,
+.vec2 input[type="number"]::-webkit-outer-spin-button,
+.vec2 input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none; margin: 0;
+}
 .vec3 > span, .vec2 > span { position: relative; }
 .vec3 .axis, .vec2 .axis {
   position: absolute; left: 4px; top: 50%; transform: translateY(-50%);
@@ -117,7 +130,7 @@ button:disabled { opacity: .45; cursor: default; }
 .vec3 .ay, .vec2 .ay { color: #3fb68b; }
 .vec3 .az, .vec2 .az { color: #4f9cf9; }
 input[type="number"], input[type="text"], select {
-  width: 100%; background: var(--input); border: 1px solid var(--border);
+  width: 100%; min-width: 0; background: var(--input); border: 1px solid var(--border);
   border-radius: 5px; padding: 4px 6px 4px 16px; color: var(--text);
 }
 input[type="text"], select { padding-left: 7px; }
@@ -203,7 +216,7 @@ input[type="color"]#paint-color { width: 34px; height: 26px; padding: 0; border:
 #toast.error { border-color: var(--danger); }
 
 @media (max-width: 980px) {
-  #workspace { grid-template-columns: 220px 1fr 250px; }
+  #workspace { grid-template-columns: 244px 1fr 264px; }
 }
 @media (max-width: 760px) {
   #workspace { grid-template-columns: 1fr; grid-template-rows: 180px 1fr 240px; overflow-y: auto; }
