@@ -129,6 +129,7 @@ pub struct BlockProps {
     pub recipe_ingredient: String,
     pub recipe_count: f64,
     pub recipe_shape: String,
+    pub recipe_unlock: String,
 }
 
 impl Default for BlockProps {
@@ -158,6 +159,7 @@ impl Default for BlockProps {
             recipe_ingredient: "minecraft:stone".to_string(),
             recipe_count: 1.0,
             recipe_shape: "full".to_string(),
+            recipe_unlock: "ingredient".to_string(),
         }
     }
 }
@@ -680,6 +682,7 @@ pub fn from_editor_value(v: &Value) -> Model {
             p.recipe_ingredient = get_str(r.get("ingredient"), "minecraft:stone");
             p.recipe_count = get_num(r.get("count").unwrap_or(&Value::Null), 1.0);
             p.recipe_shape = get_str(r.get("shape"), "full");
+            p.recipe_unlock = get_str(r.get("unlock"), "ingredient");
         }
     }
     m.bones = Vec::new();
@@ -861,6 +864,7 @@ pub fn block_props_to_editor_value(p: &BlockProps) -> Value {
                 ("ingredient", Value::Str(p.recipe_ingredient.clone())),
                 ("count", Value::Num(p.recipe_count)),
                 ("shape", Value::Str(p.recipe_shape.clone())),
+                ("unlock", Value::Str(p.recipe_unlock.clone())),
             ]),
         ),
     ])
@@ -1653,33 +1657,46 @@ pub fn recipe_snippet(m: &Model, namespace: Option<&str>) -> Result<Option<Value
     }
     let identifier = format!("{}:{}", ns, short_name(&m.identifier));
     let count = (m.block_props.recipe_count as i64).clamp(1, 64);
-    Ok(Some(json::obj(vec![
-        ("format_version", Value::Str("1.20.10".to_string())),
+    // Recipe-book unlock (mirrors JS buildRecipe): ingredient | always | none.
+    let mut shaped: Vec<(String, Value)> = vec![
+        ("description".to_string(), json::obj(vec![("identifier", Value::Str(identifier.clone()))])),
+        ("tags".to_string(), Value::Arr(vec![Value::Str("crafting_table".to_string())])),
         (
-            "minecraft:recipe_shaped",
+            "pattern".to_string(),
+            Value::Arr(recipe_pattern(&m.block_props.recipe_shape).iter().map(|r| Value::Str(r.to_string())).collect()),
+        ),
+        (
+            "key".to_string(),
+            json::obj(vec![(
+                "A",
+                json::obj(vec![("item", Value::Str(m.block_props.recipe_ingredient.clone()))]),
+            )]),
+        ),
+        (
+            "result".to_string(),
             json::obj(vec![
-                ("description", json::obj(vec![("identifier", Value::Str(identifier.clone()))])),
-                ("tags", Value::Arr(vec![Value::Str("crafting_table".to_string())])),
-                (
-                    "pattern",
-                    Value::Arr(recipe_pattern(&m.block_props.recipe_shape).iter().map(|r| Value::Str(r.to_string())).collect()),
-                ),
-                (
-                    "key",
-                    json::obj(vec![(
-                        "A",
-                        json::obj(vec![("item", Value::Str(m.block_props.recipe_ingredient.clone()))]),
-                    )]),
-                ),
-                (
-                    "result",
-                    json::obj(vec![
-                        ("item", Value::Str(identifier)),
-                        ("count", Value::Num(count as f64)),
-                    ]),
-                ),
+                ("item", Value::Str(identifier)),
+                ("count", Value::Num(count as f64)),
             ]),
         ),
+    ];
+    match m.block_props.recipe_unlock.as_str() {
+        "always" => shaped.push((
+            "unlock".to_string(),
+            Value::Arr(vec![json::obj(vec![("context", Value::Str("AlwaysUnlocked".to_string()))])]),
+        )),
+        "none" => {}
+        _ => shaped.push((
+            "unlock".to_string(),
+            Value::Arr(vec![json::obj(vec![(
+                "item",
+                Value::Str(m.block_props.recipe_ingredient.clone()),
+            )])]),
+        )),
+    }
+    Ok(Some(json::obj(vec![
+        ("format_version", Value::Str("1.20.10".to_string())),
+        ("minecraft:recipe_shaped", json::obj(shaped)),
     ])))
 }
 
@@ -2067,15 +2084,29 @@ mod tests {
             shaped.get("key").unwrap().get("A").unwrap().get("item").and_then(|v| v.as_str()),
             Some("minecraft:oak_planks")
         );
+        let unlock = shaped.get("unlock").unwrap().as_arr().unwrap();
+        assert_eq!(unlock[0].get("item").and_then(|v| v.as_str()), Some("minecraft:oak_planks"));
         let packs = build_addon_packs(&m, None, None, None, None, None, [0, 0, 1]).unwrap();
         assert!(packs.bp.iter().any(|(n, _)| n == "recipes/slab_block.json"));
+        let mut always = preset("slab").unwrap();
+        always.block_props.recipe_enabled = true;
+        always.block_props.recipe_unlock = "always".to_string();
+        let always_recipe = recipe_snippet(&always, None).unwrap().unwrap();
+        let always_unlock = always_recipe.get("minecraft:recipe_shaped").unwrap().get("unlock").unwrap().as_arr().unwrap();
+        assert_eq!(always_unlock[0].get("context").and_then(|v| v.as_str()), Some("AlwaysUnlocked"));
+        let mut never = preset("slab").unwrap();
+        never.block_props.recipe_enabled = true;
+        never.block_props.recipe_unlock = "none".to_string();
+        let never_recipe = recipe_snippet(&never, None).unwrap().unwrap();
+        assert!(never_recipe.get("minecraft:recipe_shaped").unwrap().get("unlock").is_none());
         let mut bad = preset("slab").unwrap();
         bad.block_props.recipe_enabled = true;
         bad.block_props.recipe_ingredient = "stone".to_string();
         bad.block_props.recipe_count = 0.0;
         bad.block_props.recipe_shape = "blob".to_string();
+        bad.block_props.recipe_unlock = "sometimes".to_string();
         let issues = crate::validate::validate(&bad);
-        assert_eq!(issues.iter().filter(|i| i.code == "BBB033").count(), 3, "{:?}", issues);
+        assert_eq!(issues.iter().filter(|i| i.code == "BBB033").count(), 4, "{:?}", issues);
     }
 
     #[test]

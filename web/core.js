@@ -102,9 +102,9 @@ export function defaultBlockProps(over = {}) {
     placement_rotation: false,
     collision_boxes: [], // [] = auto single box from model bounds; entries are {origin,size}
     selection_box: null, // null = auto single box from model bounds; otherwise {origin,size}
-    recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full' },
+    recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', unlock: 'ingredient' },
     ...over,
-    recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', ...(over.recipe || {}) },
+    recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', unlock: 'ingredient', ...(over.recipe || {}) },
   };
   props.collision_boxes = Array.isArray(over.collision_boxes)
     ? over.collision_boxes.map((b) => ({
@@ -490,6 +490,9 @@ export function validateModel(model) {
       }
       if (!(r.shape in RECIPE_SHAPES)) {
         err('BBB033', `recipe shape "${r.shape}" is invalid (${Object.keys(RECIPE_SHAPES).join(', ')})`, '$.block_props.recipe.shape');
+      }
+      if (!['ingredient', 'always', 'none'].includes(r.unlock ?? 'ingredient')) {
+        err('BBB033', `recipe unlock "${r.unlock}" is invalid (ingredient, always or none)`, '$.block_props.recipe.unlock');
       }
     }
   }
@@ -877,15 +880,26 @@ function buildRecipe(identifier, props, opts = {}) {
   const ingredient = opts.recipeIngredient || r.ingredient || 'minecraft:stone';
   const count = Math.max(1, Math.min(64, Math.floor(r.count ?? 1) || 1));
   const pattern = RECIPE_SHAPES[r.shape] || RECIPE_SHAPES.full;
+  // Recipe-book unlock (MS recipe docs, format 1.20.10+): unlock the recipe
+  // when the player obtains the ingredient, always, or never (omit the
+  // unlock field). Default 'ingredient' ties the unlock to the first key
+  // item, so a new block is discoverable exactly when its material is.
+  const unlockMode = opts.recipeUnlock || r.unlock || 'ingredient';
+  const shaped = {
+    description: { identifier },
+    tags: ['crafting_table'],
+    pattern: [...pattern],
+    key: { A: { item: ingredient } },
+    result: { item: identifier, count },
+  };
+  if (unlockMode === 'ingredient') {
+    shaped.unlock = [{ item: ingredient }];
+  } else if (unlockMode === 'always') {
+    shaped.unlock = [{ context: 'AlwaysUnlocked' }];
+  }
   return {
     format_version: '1.20.10',
-    'minecraft:recipe_shaped': {
-      description: { identifier },
-      tags: ['crafting_table'],
-      pattern: [...pattern],
-      key: { A: { item: ingredient } },
-      result: { item: identifier, count },
-    },
+    'minecraft:recipe_shaped': shaped,
   };
 }
 

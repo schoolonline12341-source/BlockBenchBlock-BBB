@@ -947,12 +947,13 @@ function renderBlockProps() {
     wrap.appendChild(vecRow('Selection box origin', p.selection_box.origin, boxChanged));
     wrap.appendChild(vecRow('Selection box size', p.selection_box.size, boxChanged));
   }
-  const recipe = (p.recipe = p.recipe || { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full' });
+  const recipe = (p.recipe = p.recipe || { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', unlock: 'ingredient' });
   wrap.appendChild(checkRow('Rotate when placed', p.placement_rotation, (v) => { p.placement_rotation = v; changed(); }));
   wrap.appendChild(checkRow('Crafting recipe', recipe.enabled, (v) => { recipe.enabled = v; changed(); }));
   wrap.appendChild(textRow('Recipe ingredient', recipe.ingredient || '', (v) => { recipe.ingredient = v; validateSoon(); }));
   wrap.appendChild(numRow('Recipe count', recipe.count ?? 1, (v) => { recipe.count = v; validateSoon(); }));
   wrap.appendChild(selectRow('Recipe shape', ['full', 'slab', 'pillar', 'ring'], recipe.shape || 'full', (v) => { recipe.shape = v; changed(); }));
+  wrap.appendChild(selectRow('Recipe unlock', ['ingredient', 'always', 'none'], recipe.unlock || 'ingredient', (v) => { recipe.unlock = v; changed(); }));
 }
 
 // -------------------------------------------------------------- validation -

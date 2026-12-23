@@ -429,11 +429,18 @@ ok('shaped recipe snippet + packed recipe file + BBB033', () => {
   assert.deepEqual(shaped.key, { A: { item: 'minecraft:oak_planks' } });
   assert.deepEqual(shaped.result, { item: 'bbb:slab_block', count: 2 });
   assert.deepEqual(shaped.tags, ['crafting_table']);
+  assert.deepEqual(shaped.unlock, [{ item: 'minecraft:oak_planks' }]); // default: ingredient unlock
   const packs = buildAddonPacks(m);
   assert.ok(packs.bp.some(([n]) => n === 'recipes/slab_block.json'), packs.bp.map((e) => e[0]).join(','));
+  const always = PRESETS.slab();
+  Object.assign(always.block_props.recipe, { enabled: true, ingredient: 'minecraft:oak_planks', unlock: 'always' });
+  assert.deepEqual(recipeSnippet(always)['minecraft:recipe_shaped'].unlock, [{ context: 'AlwaysUnlocked' }]);
+  const never = PRESETS.slab();
+  Object.assign(never.block_props.recipe, { enabled: true, ingredient: 'minecraft:oak_planks', unlock: 'none' });
+  assert.equal(recipeSnippet(never)['minecraft:recipe_shaped'].unlock, undefined);
   const bad = PRESETS.slab();
-  Object.assign(bad.block_props.recipe, { enabled: true, ingredient: 'stone', count: 0, shape: 'blob' });
-  assert.equal(validateModel(bad).filter((i) => i.code === 'BBB033').length, 3);
+  Object.assign(bad.block_props.recipe, { enabled: true, ingredient: 'stone', count: 0, shape: 'blob', unlock: 'sometimes' });
+  assert.equal(validateModel(bad).filter((i) => i.code === 'BBB033').length, 4);
 });
 
 ok('placement rotation: trait + cardinal permutations', () => {

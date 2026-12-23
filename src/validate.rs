@@ -185,6 +185,14 @@ pub fn validate(model: &Model) -> Vec<Issue> {
                 &mut issues,
             );
         }
+        if !matches!(r.recipe_unlock.as_str(), "ingredient" | "always" | "none") {
+            err(
+                "BBB033",
+                format!("recipe unlock \"{}\" is invalid (ingredient, always or none)", r.recipe_unlock),
+                "$.block_props.recipe.unlock".to_string(),
+                &mut issues,
+            );
+        }
     }
     if let Some(sb) = &model.block_props.selection_box {
         if let Some(msg) = editor_box_problem(sb, "selection_box", [-8.0, 0.0, -8.0], [8.0, 16.0, 8.0]) {
