@@ -1247,7 +1247,7 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
                 "enabled_states",
                 Value::Arr(vec![Value::Str("minecraft:cardinal_direction".to_string())]),
             )];
-            if matches!(p.placement_rotation_offset, 90.0 | 180.0 | 270.0) {
+            if [90.0, 180.0, 270.0].contains(&p.placement_rotation_offset) {
                 placement.push(("y_rotation_offset", Value::Num(p.placement_rotation_offset)));
             }
             description_fields.push((
@@ -1966,7 +1966,10 @@ mod tests {
         let m = preset("slab").unwrap();
         // A JSON file mistakenly passed as --texture-png must fail, not pack.
         let bogus = br#"{"format_version":"1.12.0"}"#;
-        let err = build_addon_packs(&m, None, None, None, None, Some(bogus), [0, 0, 1]).unwrap_err();
+        let err = match build_addon_packs(&m, None, None, None, None, Some(bogus), [0, 0, 1]) {
+            Ok(_) => panic!("non-PNG texture must be rejected"),
+            Err(e) => e,
+        };
         assert!(err.contains("invalid texture PNG"), "{}", err);
         assert!(build_addon(&m, None, None, None, None, Some(bogus), [0, 0, 1]).is_err());
         // A real PNG (the generated placeholder) packs fine.
