@@ -1168,6 +1168,18 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             }
             description_fields.push(("menu_category", json::obj(menu)));
         }
+        if p.placement_rotation {
+            description_fields.push((
+                "traits",
+                json::obj(vec![(
+                    "minecraft:placement_direction",
+                    json::obj(vec![(
+                        "enabled_states",
+                        Value::Arr(vec![Value::Str("minecraft:cardinal_direction".to_string())]),
+                    )]),
+                )]),
+            ));
+        }
     }
     let (box_origin, box_size) = block_box(m);
     let mut component_pairs: Vec<(String, Value)> = vec![
@@ -1227,18 +1239,39 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             ));
         }
     }
+    let mut block_pairs: Vec<(&str, Value)> = vec![
+        ("description", json::obj(description_fields)),
+        ("components", Value::Obj(component_pairs)),
+    ];
+    if m.block_props.placement_rotation {
+        // MS "Using Block Traits": cardinal placement rotation permutations
+        // (north 0, south 180, west 90, east 270).
+        let permutations: Vec<Value> = [("north", 0), ("south", 180), ("west", 90), ("east", 270)]
+            .iter()
+            .map(|(dir, ry)| {
+                json::obj(vec![
+                    (
+                        "condition",
+                        Value::Str(format!("query.block_state('minecraft:cardinal_direction') == '{}'", dir)),
+                    ),
+                    (
+                        "components",
+                        json::obj(vec![(
+                            "minecraft:transformation",
+                            json::obj(vec![(
+                                "rotation",
+                                Value::Arr(vec![Value::Num(0.0), Value::Num(*ry as f64), Value::Num(0.0)]),
+                            )]),
+                        )]),
+                    ),
+                ])
+            })
+            .collect();
+        block_pairs.push(("permutations", Value::Arr(permutations)));
+    }
     let block_def = json::obj(vec![
         ("format_version", Value::Str("1.21.50".to_string())),
-        (
-            "minecraft:block",
-            json::obj(vec![
-                (
-                    "description",
-                    json::obj(description_fields),
-                ),
-                ("components", Value::Obj(component_pairs)),
-            ]),
-        ),
+        ("minecraft:block", json::obj(block_pairs)),
     ]);
     let lang = format!(
         "tile.{}.name={}",
@@ -1906,6 +1939,34 @@ mod tests {
         bad.block_props.recipe_shape = "blob".to_string();
         let issues = crate::validate::validate(&bad);
         assert_eq!(issues.iter().filter(|i| i.code == "BBB033").count(), 3, "{:?}", issues);
+    }
+
+    #[test]
+    fn placement_rotation_trait_and_permutations() {
+        let mut m = preset("slab").unwrap();
+        let (_, blockdef, _, _) = export_snippets(&m, None, None, None, None).unwrap();
+        let b0 = blockdef.get("minecraft:block").unwrap();
+        assert!(b0.get("description").unwrap().get("traits").is_none());
+        assert!(b0.get("permutations").is_none());
+        m.block_props.placement_rotation = true;
+        let (_, blockdef2, _, _) = export_snippets(&m, None, None, None, None).unwrap();
+        let b = blockdef2.get("minecraft:block").unwrap();
+        let traits = b.get("description").unwrap().get("traits").unwrap();
+        let enabled = traits.get("minecraft:placement_direction").unwrap().get("enabled_states").unwrap().as_arr().unwrap();
+        assert_eq!(enabled.len(), 1);
+        assert_eq!(enabled[0].as_str(), Some("minecraft:cardinal_direction"));
+        let perms = b.get("permutations").unwrap().as_arr().unwrap();
+        assert_eq!(perms.len(), 4);
+        let mut rotations = Vec::new();
+        for p in perms {
+            let cond = p.get("condition").and_then(|v| v.as_str()).unwrap().to_string();
+            let rot = p.get("components").unwrap().get("minecraft:transformation").unwrap().get("rotation").unwrap().as_arr().unwrap();
+            rotations.push((cond, rot[1].as_num().unwrap()));
+        }
+        assert!(rotations.iter().any(|(c, y)| c.contains("'north'") && *y == 0.0), "{:?}", rotations);
+        assert!(rotations.iter().any(|(c, y)| c.contains("'south'") && *y == 180.0), "{:?}", rotations);
+        assert!(rotations.iter().any(|(c, y)| c.contains("'west'") && *y == 90.0), "{:?}", rotations);
+        assert!(rotations.iter().any(|(c, y)| c.contains("'east'") && *y == 270.0), "{:?}", rotations);
     }
 
     fn canonical(v: &Value) -> Value {

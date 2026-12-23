@@ -889,6 +889,21 @@ export function exportSnippets(model, opts = {}) {
       destroy_chance_modifier: props.flammable_destroy ?? 0,
     };
   }
+  const blockObj = { description, components };
+  if (props.placement_rotation) {
+    // MS "Using Block Traits": placement_direction trait records the
+    // cardinal direction when placed; permutations rotate the block with
+    // minecraft:transformation (north 0, south 180, west 90, east 270).
+    description.traits = {
+      'minecraft:placement_direction': { enabled_states: ['minecraft:cardinal_direction'] },
+    };
+    blockObj.permutations = [
+      ['north', 0], ['south', 180], ['west', 90], ['east', 270],
+    ].map(([dir, ry]) => ({
+      condition: `query.block_state('minecraft:cardinal_direction') == '${dir}'`,
+      components: { 'minecraft:transformation': { rotation: [0, ry, 0] } },
+    }));
+  }
   const voxel_shape = {
     'minecraft:collision_box': { origin: [...box.origin], size: [...box.size] },
     'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
@@ -901,10 +916,7 @@ export function exportSnippets(model, opts = {}) {
     },
     block_definition: {
       'format_version': '1.21.50',
-      'minecraft:block': {
-        description,
-        components,
-      },
+      'minecraft:block': blockObj,
     },
     lang_entry: `tile.${identifier}.name=${(opts.displayName || props.display_name || short)}`,
     voxel_shape,

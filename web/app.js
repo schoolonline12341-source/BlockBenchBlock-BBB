@@ -699,6 +699,7 @@ function renderBlockProps() {
   wrap.appendChild(numRow('Flammable catch', p.flammable_catch ?? 50, (v) => { p.flammable_catch = v; validateSoon(); }));
   wrap.appendChild(numRow('Flammable destroy', p.flammable_destroy ?? 0, (v) => { p.flammable_destroy = v; validateSoon(); }));
   const recipe = (p.recipe = p.recipe || { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full' });
+  wrap.appendChild(checkRow('Rotate when placed', p.placement_rotation, (v) => { p.placement_rotation = v; changed(); }));
   wrap.appendChild(checkRow('Crafting recipe', recipe.enabled, (v) => { recipe.enabled = v; changed(); }));
   wrap.appendChild(textRow('Recipe ingredient', recipe.ingredient || '', (v) => { recipe.ingredient = v; validateSoon(); }));
   wrap.appendChild(numRow('Recipe count', recipe.count ?? 1, (v) => { recipe.count = v; validateSoon(); }));

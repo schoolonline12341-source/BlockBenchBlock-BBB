@@ -422,6 +422,21 @@ ok('shaped recipe snippet + packed recipe file + BBB033', () => {
   assert.equal(validateModel(bad).filter((i) => i.code === 'BBB033').length, 3);
 });
 
+ok('placement rotation: trait + cardinal permutations', () => {
+  const off = exportSnippets(PRESETS.slab()).block_definition['minecraft:block'];
+  assert.equal(off.description.traits, undefined);
+  assert.equal(off.permutations, undefined);
+  const m = PRESETS.slab();
+  m.block_props.placement_rotation = true;
+  const b = exportSnippets(m).block_definition['minecraft:block'];
+  assert.deepEqual(b.description.traits, {
+    'minecraft:placement_direction': { enabled_states: ['minecraft:cardinal_direction'] },
+  });
+  assert.equal(b.permutations.length, 4);
+  const byDir = Object.fromEntries(b.permutations.map((p) => [p.condition.match(/== '(\w+)'/)[1], p.components['minecraft:transformation'].rotation]));
+  assert.deepEqual(byDir, { north: [0, 0, 0], south: [0, 180, 0], west: [0, 90, 0], east: [0, 270, 0] });
+});
+
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const files = readdirSync(join(root, 'examples')).filter((f) => f.endsWith('.geo.json')).sort();
