@@ -580,6 +580,7 @@ function renderModelProps() {
   wrap.innerHTML = '';
   const m = state.model;
   wrap.appendChild(textRow('Identifier', m.identifier, (v) => { m.identifier = v; updateStatus(); validateSoon(); }));
+  wrap.appendChild(textRow('Block namespace', m.namespace || 'bbb', (v) => { m.namespace = v; validateSoon(); }));
   const fvRow = document.createElement('div');
   fvRow.className = 'prop-row';
   fvRow.innerHTML = '<label>Format</label>';

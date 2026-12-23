@@ -265,10 +265,10 @@ fn fmt(n: f64) -> String {
 }
 
 fn cmd_export(args: &[String]) -> i32 {
-    let path = match positional(args, &["--out", "--format-version"]) {
+    let path = match positional(args, &["--out", "--format-version", "--namespace", "--texture", "--sound", "--display-name"]) {
         Some(p) => p.to_string(),
         None => {
-            eprintln!("usage: bbb export <path.geo.json> [--out DIR] [--format-version V]");
+            eprintln!("usage: bbb export <path.geo.json> [--out DIR] [--format-version V] [--namespace NS] [--texture NAME] [--sound NAME] [--display-name NAME]");
             return 2;
         }
     };
@@ -294,7 +294,20 @@ fn cmd_export(args: &[String]) -> i32 {
     }
     let fv = flag(args, "--format-version");
     let short = model::short_name(&m.identifier);
-    let (blocks, blockdef, lang, voxel) = model::export_snippets(&m, None, None, None);
+    let snippets = model::export_snippets(
+        &m,
+        flag(args, "--texture"),
+        flag(args, "--sound"),
+        flag(args, "--display-name"),
+        flag(args, "--namespace"),
+    );
+    let (blocks, blockdef, lang, voxel) = match snippets {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("bbb export: {}", e);
+            return 2;
+        }
+    };
     let files: Vec<(String, String)> = vec![
         (format!("{}.geo.json", short), json::stringify(&model::export_geometry(&m, fv), true) + "\n"),
         (format!("{}.blocks.json", short), json::stringify(&blocks, true) + "\n"),

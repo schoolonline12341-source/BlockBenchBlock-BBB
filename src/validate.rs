@@ -54,6 +54,17 @@ pub fn validate(model: &Model) -> Vec<Issue> {
             &mut issues,
         );
     }
+    {
+        let ns = if model.namespace.is_empty() { "bbb" } else { &model.namespace };
+        if ns == "minecraft" || !crate::model::valid_namespace(ns) {
+            err(
+                "BBB026",
+                format!("namespace \"{}\" is invalid for a custom block (use e.g. \"bbb\"; \"minecraft\" is reserved for vanilla blocks)", ns),
+                "$.namespace".to_string(),
+                &mut issues,
+            );
+        }
+    }
     if !["1.12.0", "1.14.0", "1.16.0"].contains(&model.format_version.as_str()) {
         warn(
             "BBB002",

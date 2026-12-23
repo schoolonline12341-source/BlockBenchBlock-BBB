@@ -293,7 +293,11 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                     let tex = payload.get("texture").and_then(|v| v.as_str());
                     let sound = payload.get("sound").and_then(|v| v.as_str());
                     let display = payload.get("displayName").and_then(|v| v.as_str());
-                    let (blocks, blockdef, lang, voxel) = model::export_snippets(&model_v, tex, sound, display);
+                    let ns = payload.get("namespace").and_then(|v| v.as_str());
+                    let (blocks, blockdef, lang, voxel) = match model::export_snippets(&model_v, tex, sound, display, ns) {
+                        Ok(v) => v,
+                        Err(e) => return respond_error(stream, 400, &e),
+                    };
                     respond_json(
                         stream,
                         200,

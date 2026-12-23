@@ -237,6 +237,20 @@ ok('BBB025: at least 1 unit inside the base block on every axis', () => {
   assert.ok(!codes.includes('BBB021'), codes.join(','));
 });
 
+ok('export uses the model namespace (default bbb), never minecraft:', () => {
+  const s = exportSnippets(PRESETS.slab());
+  assert.equal(s.namespace, 'bbb');
+  assert.equal(s.identifier, 'bbb:slab_block');
+  assert.equal(s.block_definition['minecraft:block'].description.identifier, 'bbb:slab_block');
+  assert.deepEqual(Object.keys(s.blocks_json_entry), ['bbb:slab_block']);
+  assert.match(s.lang_entry, /^tile\.bbb:slab_block\.name=/);
+  assert.equal(exportSnippets(PRESETS.slab(), { namespace: 'demo' }).identifier, 'demo:slab_block');
+  assert.throws(() => exportSnippets(PRESETS.slab(), { namespace: 'minecraft' }), /minecraft/);
+  const bad = PRESETS.slab();
+  bad.namespace = 'minecraft';
+  assert.ok(validateModel(bad).some((i) => i.code === 'BBB026' && i.level === 'error'));
+});
+
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const files = readdirSync(join(root, 'examples')).filter((f) => f.endsWith('.geo.json')).sort();

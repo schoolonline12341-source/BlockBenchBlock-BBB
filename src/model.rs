@@ -97,6 +97,7 @@ pub struct Bone {
 pub struct Model {
     pub format_version: String,
     pub identifier: String,
+    pub namespace: String,
     pub texture_width: f64,
     pub texture_height: f64,
     pub visible_bounds_width: f64,
@@ -110,6 +111,7 @@ impl Default for Model {
         Model {
             format_version: "1.12.0".to_string(),
             identifier: "geometry.custom_block".to_string(),
+            namespace: "bbb".to_string(),
             texture_width: 16.0,
             texture_height: 16.0,
             visible_bounds_width: 2.0,
@@ -388,6 +390,7 @@ fn base(identifier: &str, bones: Vec<Bone>) -> Model {
     Model {
         format_version: "1.12.0".to_string(),
         identifier: identifier.to_string(),
+        namespace: "bbb".to_string(),
         texture_width: 16.0,
         texture_height: 16.0,
         visible_bounds_width: 2.0,
@@ -537,6 +540,7 @@ pub fn from_editor_value(v: &Value) -> Model {
     let mut m = Model::default();
     m.format_version = get_str(v.get("format_version"), "1.12.0");
     m.identifier = get_str(v.get("identifier"), "geometry.custom_block");
+    m.namespace = get_str(v.get("namespace"), "bbb");
     m.texture_width = get_num(v.get("texture_width").unwrap_or(&Value::Null), 16.0);
     m.texture_height = get_num(v.get("texture_height").unwrap_or(&Value::Null), 16.0);
     m.visible_bounds_width = get_num(v.get("visible_bounds_width").unwrap_or(&Value::Null), 2.0);
@@ -927,13 +931,40 @@ pub fn block_box(m: &Model) -> (Vec3, Vec3) {
     }
 }
 
+/// A valid custom-block namespace: starts with a lowercase letter, then
+/// lowercase letters/digits/underscore. "minecraft" is reserved (vanilla).
+pub fn valid_namespace(ns: &str) -> bool {
+    let mut chars = ns.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    ns.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Resolve the effective block namespace (explicit opt wins over the
+/// model's), rejecting the reserved "minecraft" namespace.
+pub fn resolve_namespace(m: &Model, namespace: Option<&str>) -> Result<String, String> {
+    let ns = namespace.unwrap_or(&m.namespace);
+    let ns = if ns.is_empty() { "bbb" } else { ns };
+    if ns == "minecraft" {
+        return Err("custom block namespace must not be \"minecraft\" (reserved for vanilla blocks); choose your own, e.g. \"bbb\"".to_string());
+    }
+    if !valid_namespace(ns) {
+        return Err(format!("invalid block namespace \"{}\" (lowercase letters, digits, underscore; starting with a letter)", ns));
+    }
+    Ok(ns.to_string())
+}
+
 /// (blocks.json entry, modern block definition, .lang line, voxel shape)
-pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, display_name: Option<&str>) -> (Value, Value, String, Value) {
+pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, display_name: Option<&str>, namespace: Option<&str>) -> Result<(Value, Value, String, Value), String> {
     let short = short_name(&m.identifier);
+    let ns = resolve_namespace(m, namespace)?;
+    let identifier = format!("{}:{}", ns, short);
     let tex = texture.unwrap_or(&short).to_string();
     let snd = sound.unwrap_or("stone").to_string();
     let blocks_entry = json::obj(vec![(
-        &short.clone(),
+        &identifier.clone(),
         json::obj(vec![
             ("textures", Value::Str(tex.clone())),
             ("sound", Value::Str(snd)),
@@ -947,7 +978,7 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             json::obj(vec![
                 (
                     "description",
-                    json::obj(vec![("identifier", Value::Str(format!("minecraft:{}", short)))]),
+                    json::obj(vec![("identifier", Value::Str(identifier.clone()))]),
                 ),
                 (
                     "components",
@@ -985,7 +1016,7 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             ]),
         ),
     ]);
-    let lang = format!("tile.{}.name={}", short, display_name.unwrap_or(&short));
+    let lang = format!("tile.{}.name={}", identifier, display_name.unwrap_or(&short));
     let voxel_shape = json::obj(vec![
         (
             "minecraft:collision_box",
@@ -1002,7 +1033,7 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             ]),
         ),
     ]);
-    (blocks_entry, block_def, lang, voxel_shape)
+    Ok((blocks_entry, block_def, lang, voxel_shape))
 }
 
 #[cfg(test)]
@@ -1158,6 +1189,26 @@ mod tests {
         assert!(issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
         assert!(!issues.iter().any(|i| i.code == "BBB024"), "{:?}", issues);
         assert!(!issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+    }
+
+    #[test]
+    fn export_snippets_use_namespace_not_minecraft() {
+        let m = preset("slab").unwrap();
+        let (blocks, blockdef, lang, _voxel) = export_snippets(&m, None, None, None, None).unwrap();
+        let desc = blockdef.get("minecraft:block").unwrap().get("description").unwrap();
+        assert_eq!(desc.get("identifier").and_then(|v| v.as_str()), Some("bbb:slab_block"));
+        assert!(blocks.get("bbb:slab_block").is_some(), "blocks.json key must be namespaced");
+        assert!(lang.starts_with("tile.bbb:slab_block.name="), "{}", lang);
+        // explicit opt wins over the model's namespace
+        let (_, blockdef2, _, _) = export_snippets(&m, None, None, None, Some("demo")).unwrap();
+        let desc2 = blockdef2.get("minecraft:block").unwrap().get("description").unwrap();
+        assert_eq!(desc2.get("identifier").and_then(|v| v.as_str()), Some("demo:slab_block"));
+        // minecraft: is reserved and rejected everywhere
+        assert!(export_snippets(&m, None, None, None, Some("minecraft")).is_err());
+        let mut bad = preset("slab").unwrap();
+        bad.namespace = "minecraft".to_string();
+        let issues = crate::validate::validate(&bad);
+        assert!(issues.iter().any(|i| i.code == "BBB026" && i.level == "error"), "{:?}", issues);
     }
 
     fn canonical(v: &Value) -> Value {

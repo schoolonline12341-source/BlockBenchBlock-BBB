@@ -84,6 +84,7 @@ export function makeModel(over = {}) {
   return {
     format_version: over.format_version || '1.12.0',
     identifier: over.identifier || 'geometry.custom_block',
+    namespace: over.namespace || 'bbb',
     texture_width: over.texture_width || 16,
     texture_height: over.texture_height || 16,
     visible_bounds_width: over.visible_bounds_width ?? 2,
@@ -380,6 +381,10 @@ export function validateModel(model) {
   }
   if (!model.identifier || !IDENT_RE.test(model.identifier)) {
     err('BBB001', `identifier "${model.identifier || ''}" must look like "geometry.<name>" (lowercase letters, digits, _ . -)`, '$.identifier');
+  }
+  const blockNs = model.namespace ?? 'bbb';
+  if (blockNs === 'minecraft' || !/^[a-z][a-z0-9_]*$/.test(blockNs)) {
+    err('BBB026', `namespace "${blockNs}" is invalid for a custom block (use e.g. "bbb"; "minecraft" is reserved for vanilla blocks)`, '$.namespace');
   }
   if (!['1.12.0', '1.14.0', '1.16.0'].includes(model.format_version)) {
     warn('BBB002', `format_version "${model.format_version}" is not a known Bedrock geometry version (1.12.0 recommended for blocks)`, '$.format_version');
@@ -690,6 +695,14 @@ export function blockBox(model) {
 
 export function exportSnippets(model, opts = {}) {
   const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
+  const namespace = opts.namespace || model.namespace || 'bbb';
+  if (namespace === 'minecraft') {
+    throw new Error('custom block namespace must not be "minecraft" (reserved for vanilla blocks); choose your own, e.g. "bbb"');
+  }
+  if (!/^[a-z][a-z0-9_]*$/.test(namespace)) {
+    throw new Error(`invalid block namespace "${namespace}" (lowercase letters, digits, underscore; starting with a letter)`);
+  }
+  const identifier = `${namespace}:${short}`;
   const textureName = opts.texture || short;
   const sound = opts.sound || 'stone';
   const box = blockBox(model);
@@ -698,13 +711,15 @@ export function exportSnippets(model, opts = {}) {
     'minecraft:selection_box': { origin: [...box.origin], size: [...box.size] },
   };
   return {
+    namespace,
+    identifier,
     blocks_json_entry: {
-      [short]: { textures: textureName, sound },
+      [identifier]: { textures: textureName, sound },
     },
     block_definition: {
       'format_version': '1.21.50',
       'minecraft:block': {
-        description: { identifier: `minecraft:${short}` },
+        description: { identifier },
         components: {
           'minecraft:geometry': { identifier: model.identifier },
           'minecraft:material_instances': {
@@ -715,7 +730,7 @@ export function exportSnippets(model, opts = {}) {
         },
       },
     },
-    lang_entry: `tile.${short}.name=${(opts.displayName || short)}`,
+    lang_entry: `tile.${identifier}.name=${(opts.displayName || short)}`,
     voxel_shape,
   };
 }
