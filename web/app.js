@@ -1052,7 +1052,13 @@ function updateTextureMeta(sourceLabel) {
 
 async function loadTextureFromUrl(url, label, setDims = true) {
   const img = new Image();
-  await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = url; });
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    // Image onerror fires with an Event (no .message) — wrap it so callers
+    // never toast "Could not load texture: undefined" for non-images.
+    img.onerror = () => reject(new Error('image could not be decoded (not a readable image?)'));
+    img.src = url;
+  });
   if (setDims) {
     state.model.texture_width = img.naturalWidth;
     state.model.texture_height = img.naturalHeight;
@@ -1064,7 +1070,7 @@ async function loadTextureFromUrl(url, label, setDims = true) {
 async function loadTextureFile(file) {
   const url = URL.createObjectURL(file);
   try { await loadTextureFromUrl(url, file.name); }
-  catch (e) { toast(`Could not load texture: ${e.message}`, true); }
+  catch (e) { toast(`Could not load texture: ${(e && e.message) || 'unknown error'}`, true); }
 }
 
 
