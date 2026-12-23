@@ -100,6 +100,9 @@ button:disabled { opacity: .45; cursor: default; }
 .tree-row .label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .tree-row .eye { background: none; border: none; padding: 0 2px; font-size: 12px; opacity: .8; }
 .tree-row .eye.off { opacity: .3; }
+.tree-row .cube-size { flex: none; color: var(--muted); font-size: 10.5px; }
+/* CSP forbids inline style attributes (style-src 'self'); use classes. */
+.grow { flex: 1; }
 .tree-children { margin-left: 16px; border-left: 1px solid var(--border); padding-left: 4px; }
 
 /* ---------- props ---------- */

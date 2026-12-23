@@ -517,7 +517,7 @@ function renderOutliner() {
     bone.cubes.forEach((cube, ci) => {
       const crow = document.createElement('div');
       crow.className = 'tree-row' + (state.selection && state.selection.type === 'cube' && state.selection.bone === bi && state.selection.cube === ci ? ' selected' : '');
-      crow.innerHTML = `<span class="icon">▣</span><span class="label">${escapeHtml(cube.name)}</span><span class="label" style="flex:none;color:var(--muted);font-size:10.5px">${cube.size.map((v) => fmt(v)).join('×')}</span>`;
+      crow.innerHTML = `<span class="icon">▣</span><span class="label">${escapeHtml(cube.name)}</span><span class="label cube-size">${cube.size.map((v) => fmt(v)).join('×')}</span>`;
       const ceye = document.createElement('button');
       ceye.className = 'eye' + (cube.visible === false ? ' off' : '');
       ceye.textContent = cube.visible === false ? '◌' : '👁';
@@ -609,7 +609,7 @@ function renderProps() {
     props.appendChild(vecRow('Rotation°', cube.rotation, changed));
     const pivLabel = document.createElement('div');
     pivLabel.className = 'checkbox-row';
-    pivLabel.innerHTML = `<label style="flex:1">Custom pivot</label>`;
+    pivLabel.innerHTML = `<label class="grow">Custom pivot</label>`;
     const pivCheck = document.createElement('input');
     pivCheck.type = 'checkbox'; pivCheck.checked = !!cube.pivot;
     pivCheck.onchange = () => {
@@ -628,7 +628,7 @@ function renderProps() {
 
     const mirrorRow = document.createElement('div');
     mirrorRow.className = 'checkbox-row';
-    mirrorRow.innerHTML = '<span style="flex:1">Mirror (east/west flip)</span>';
+    mirrorRow.innerHTML = '<span class="grow">Mirror (east/west flip)</span>';
     const mCheck = document.createElement('input');
     mCheck.type = 'checkbox'; mCheck.checked = !!cube.mirror;
     mCheck.onchange = () => { cube.mirror = mCheck.checked; changed(); };
@@ -742,7 +742,7 @@ function renderProps() {
     props.appendChild(vecRow('Rotation°', bone.rotation, changed));
     const mirrorRow = document.createElement('div');
     mirrorRow.className = 'checkbox-row';
-    mirrorRow.innerHTML = '<span style="flex:1">Mirror UV (bone)</span>';
+    mirrorRow.innerHTML = '<span class="grow">Mirror UV (bone)</span>';
     const bCheck = document.createElement('input');
     bCheck.type = 'checkbox'; bCheck.checked = !!bone.mirror;
     bCheck.onchange = () => { bone.mirror = bCheck.checked; changed(); };
