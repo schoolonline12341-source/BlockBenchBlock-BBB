@@ -107,18 +107,25 @@ export function defaultBlockProps(over = {}) {
     ...over,
     recipe: { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full', unlock: 'ingredient', ...(over.recipe || {}) },
   };
-  props.collision_boxes = Array.isArray(over.collision_boxes)
-    ? over.collision_boxes.map((b) => ({
+  // Boxes may arrive as {origin, size} (<= 1.26.60 style) or as
+  // {min, max} (>= 1.26.70 collision_box style); normalise to
+  // origin/size internally either way.
+  const normBox = (b) => {
+    if (Array.isArray(b?.min) && Array.isArray(b?.max)) {
+      return {
+        origin: [...b.min],
+        size: b.min.map((v, i) => (b.max[i] ?? v) - v),
+      };
+    }
+    return {
       origin: Array.isArray(b?.origin) ? [...b.origin] : [],
       size: Array.isArray(b?.size) ? [...b.size] : [],
-    }))
+    };
+  };
+  props.collision_boxes = Array.isArray(over.collision_boxes)
+    ? over.collision_boxes.map(normBox)
     : [];
-  props.selection_box = over.selection_box
-    ? {
-      origin: Array.isArray(over.selection_box.origin) ? [...over.selection_box.origin] : [],
-      size: Array.isArray(over.selection_box.size) ? [...over.selection_box.size] : [],
-    }
-    : null;
+  props.selection_box = over.selection_box ? normBox(over.selection_box) : null;
   return props;
 }
 
@@ -184,6 +191,12 @@ export const PRESETS = {
         fullFaceCube({ name: 'step_mid', origin: [-8, 6, -4], size: [16, 6, 12] }),
         fullFaceCube({ name: 'step_high', origin: [-8, 12, 0], size: [16, 4, 8] }),
       ] })],
+      // One collision box per step (arrays need format >= 1.26.0).
+      block_props: { collision_boxes: [
+        { origin: [-8, 0, -8], size: [16, 6, 16] },
+        { origin: [-8, 6, -4], size: [16, 6, 12] },
+        { origin: [-8, 12, 0], size: [16, 4, 8] },
+      ] },
     });
   },
   crate() {
@@ -543,7 +556,7 @@ export function validateModel(model) {
       }
     }
   }
-  if (!['1.12.0', '1.14.0', '1.16.0'].includes(model.format_version)) {
+  if (!['1.12.0', '1.14.0', '1.16.0', '1.26.0', '1.26.70'].includes(model.format_version)) {
     warn('BBB002', `format_version "${model.format_version}" is not a known Bedrock geometry version (1.12.0 recommended for blocks)`, '$.format_version');
   }
   const texW = model.texture_width, texH = model.texture_height;
@@ -698,28 +711,48 @@ function numVec(v, fallback) {
 }
 
 export function importGeometry(json) {
-  if (!json || typeof json !== 'object') throw new Error('geometry file must be a JSON object');
+  if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('geometry file must be a JSON object');
   const list = json['minecraft:geometry'];
   if (!Array.isArray(list) || list.length === 0) throw new Error('no "minecraft:geometry" array found');
+  const warnings = [];
+  if (list.length > 1) {
+    warnings.push(`geometry file contains ${list.length} geometries; only the first was imported`);
+  }
   const g = list[0];
-  const desc = g.description || {};
+  if (!g || typeof g !== 'object' || Array.isArray(g)) throw new Error('"minecraft:geometry[0]" must be an object');
+  const desc = (g.description && typeof g.description === 'object' && !Array.isArray(g.description)) ? g.description : {};
+  if (g.bones !== undefined && !Array.isArray(g.bones)) throw new Error('geometry "bones" must be an array');
+  if (!Array.isArray(g.bones) || g.bones.length === 0) warnings.push('geometry has no bones');
+  // Strict vec3 for file import: a present-but-malformed vector is a
+  // file error, never a silent substitution. Cube "size" is required.
+  const strictVec3 = (v, fallback, label) => {
+    if (v === undefined) return [...fallback];
+    if (!Array.isArray(v) || v.length !== 3 || v.some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
+      throw new Error(`${label} must be an array of three numbers`);
+    }
+    return [...v];
+  };
   const bones = (g.bones || []).map((b, bi) => {
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw new Error(`bones[${bi}] must be an object`);
+    if (b.cubes !== undefined && !Array.isArray(b.cubes)) throw new Error(`bones[${bi}].cubes must be an array`);
     const boneMirror = b.mirror === true;
     const boneInflate = typeof b.inflate === 'number' ? b.inflate : 0;
     const bone = makeBone({
       name: b.name || `bone${bi}`,
       parent: b.parent || null,
       mirror: boneMirror,
-      pivot: numVec(b.pivot, [0, 0, 0]),
-      rotation: numVec(b.rotation, [0, 0, 0]),
+      pivot: strictVec3(b.pivot, [0, 0, 0], `bones[${bi}].pivot`),
+      rotation: strictVec3(b.rotation, [0, 0, 0], `bones[${bi}].rotation`),
     });
     bone.cubes = (b.cubes || []).map((c, ci) => {
+      if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Error(`bones[${bi}].cubes[${ci}] must be an object`);
+      if (c.size === undefined) throw new Error(`bones[${bi}].cubes[${ci}] is missing the required "size"`);
       const cube = makeCube({
         name: `cube${ci + 1}`,
-        origin: numVec(c.origin, [0, 0, 0]),
-        size: numVec(c.size, [1, 1, 1]),
-        pivot: c.pivot ? numVec(c.pivot, [0, 0, 0]) : null,
-        rotation: numVec(c.rotation, [0, 0, 0]),
+        origin: strictVec3(c.origin, [0, 0, 0], `bones[${bi}].cubes[${ci}].origin`),
+        size: strictVec3(c.size, [1, 1, 1], `bones[${bi}].cubes[${ci}].size`),
+        pivot: c.pivot ? strictVec3(c.pivot, [0, 0, 0], `bones[${bi}].cubes[${ci}].pivot`) : null,
+        rotation: strictVec3(c.rotation, [0, 0, 0], `bones[${bi}].cubes[${ci}].rotation`),
         inflate: typeof c.inflate === 'number' ? c.inflate : boneInflate,
         mirror: c.mirror !== undefined ? !!c.mirror : boneMirror,
       });
@@ -727,7 +760,7 @@ export function importGeometry(json) {
         cube.uv_mode = 'per-face';
         cube.faces = {};
         for (const f of FACES) {
-          if (c.uv[f]) {
+          if (c.uv[f] && typeof c.uv[f] === 'object') {
             cube.faces[f] = {
               uv: numVec(c.uv[f].uv, [0, 0]),
               uv_size: c.uv[f].uv_size ? numVec(c.uv[f].uv_size, defaultFaceUvSize(cube.size, f)) : null,
@@ -743,7 +776,7 @@ export function importGeometry(json) {
     });
     return bone;
   });
-  return makeModel({
+  const model = makeModel({
     format_version: json.format_version || '1.12.0',
     identifier: desc.identifier || 'geometry.custom_block',
     texture_width: desc.texture_width || 16,
@@ -753,6 +786,8 @@ export function importGeometry(json) {
     visible_bounds_offset: numVec(desc.visible_bounds_offset, [0, 0.75, 0]),
     bones,
   });
+  if (warnings.length) model.importWarnings = warnings;
+  return model;
 }
 
 function cleanNum(n) {
@@ -918,6 +953,20 @@ export function recipeSnippet(model, opts = {}) {
   return buildRecipe(exportSnippets(model, opts).identifier, model.block_props || {}, opts);
 }
 
+// Semver helpers for format_version comparisons (block definition
+// versions: 1.21.50 baseline, 1.26.0 collision arrays, 1.26.70 min/max).
+export function parseSemver(v) {
+  if (typeof v !== 'string') return null;
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+export function cmpSemver(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return 0;
+}
+
 export function exportSnippets(model, opts = {}) {
   const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
   const namespace = opts.namespace || model.namespace || 'bbb';
@@ -952,13 +1001,30 @@ export function exportSnippets(model, opts = {}) {
     ? props.collision_boxes.map(cloneBox)
     : [cloneBox(box)];
   const selectionBox = props.selection_box ? cloneBox(props.selection_box) : cloneBox(box);
-  const collisionValue = collisionBoxes.length === 1 ? collisionBoxes[0] : collisionBoxes;
-  // MS 1.21.130 update notes: collision_box arrays and Y>16 need format
-  // 1.21.130 (the Upcoming Creator Features experiment on that version;
-  // released without both requirements from 1.26.0).
-  const needsCollisionFormat130 = collisionBoxes.length > 1
+  // Version facts (MS Learn collision_box docs + 1.21.130 changelog):
+  // collision_box arrays and Y up to 24 needed format 1.21.130 *with*
+  // the Upcoming Creator Features experiment; from 1.26.0 they are
+  // released without the experiment (origin/size still accepted).
+  // From 1.26.70 the collision box representation is {min, max}
+  // instead of {origin, size} — emitted when the model targets
+  // >= 1.26.70. Selection box stays {origin, size} at every version.
+  const needsModernCollision = collisionBoxes.length > 1
     || collisionBoxes.some((b) => (b.origin[1] || 0) + (b.size[1] || 0) > 16);
-  const blockFormatVersion = needsCollisionFormat130 ? '1.21.130' : '1.21.50';
+  const modelFv = parseSemver(model.format_version);
+  const useMinMaxCollision = modelFv !== null && cmpSemver(modelFv, [1, 26, 70]) >= 0;
+  let blockFormatVersion = '1.21.50';
+  if (useMinMaxCollision) blockFormatVersion = model.format_version;
+  else if (needsModernCollision) {
+    blockFormatVersion = (modelFv !== null && cmpSemver(modelFv, [1, 26, 0]) >= 0)
+      ? model.format_version
+      : '1.26.0';
+  }
+  const emitCollisionBox = (b) => (useMinMaxCollision
+    ? { min: [...b.origin], max: b.origin.map((v, i) => cleanNum(v + (b.size[i] || 0))) }
+    : cloneBox(b));
+  const collisionValue = collisionBoxes.length === 1
+    ? emitCollisionBox(collisionBoxes[0])
+    : collisionBoxes.map(emitCollisionBox);
   const materialEntry = (tex) => {
     const entry = {
       texture: tex,
@@ -1023,7 +1089,9 @@ export function exportSnippets(model, opts = {}) {
     }));
   }
   const voxel_shape = {
-    'minecraft:collision_box': collisionBoxes.length === 1 ? cloneBox(collisionBoxes[0]) : collisionBoxes.map(cloneBox),
+    // Mirrors the block definition's collision representation
+    // (origin/size, or min/max at format >= 1.26.70).
+    'minecraft:collision_box': collisionValue,
     'minecraft:selection_box': cloneBox(selectionBox),
   };
   return {
@@ -1273,7 +1341,8 @@ export function buildAddonPacks(model, opts = {}) {
   const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
   const textureName = opts.texture || short;
   const version = normalizePackVersion(opts.packVersion);
-  const minEngineVersion = snippets.block_definition.format_version === '1.21.130' ? [1, 21, 130] : [1, 21, 50];
+  const bfFv = parseSemver(snippets.block_definition.format_version);
+  const minEngineVersion = (bfFv && cmpSemver(bfFv, [1, 26, 0]) >= 0) ? bfFv : [1, 21, 50];
   const display = opts.displayName || model.block_props?.display_name || short;
   const uuid = (kind) => deterministicUuid(`${snippets.identifier}:${kind}`);
   const bpHeader = uuid('bp:header'), bpModule = uuid('bp:module');

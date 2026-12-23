@@ -177,6 +177,9 @@ pub struct Model {
     pub visible_bounds_offset: Vec3,
     pub bones: Vec<Bone>,
     pub block_props: BlockProps,
+    /// Non-fatal problems noticed while importing a file (e.g. extra
+    /// geometries dropped). The CLI prints these; never serialised.
+    pub import_warnings: Vec<String>,
 }
 
 impl Default for Model {
@@ -191,6 +194,7 @@ impl Default for Model {
             visible_bounds_height: 2.5,
             visible_bounds_offset: [0.0, 0.75, 0.0],
             block_props: BlockProps::default(),
+            import_warnings: Vec::new(),
             bones: vec![Bone {
                 name: "bb_main".to_string(),
                 parent: None,
@@ -492,6 +496,7 @@ fn base(identifier: &str, bones: Vec<Bone>) -> Model {
         visible_bounds_height: 2.5,
         visible_bounds_offset: [0.0, 0.75, 0.0],
         block_props: BlockProps::default(),
+        import_warnings: Vec::new(),
         bones,
     }
 }
@@ -526,14 +531,23 @@ pub fn preset(name: &str) -> Option<Model> {
                 Cube::full_face("cap_bottom", [-8.0, 0.0, -8.0], [16.0, 2.0, 16.0]),
             ])],
         )),
-        "stairs" => Some(base(
-            "geometry.stairs_block",
-            vec![std_bone(vec![
-                Cube::full_face("step_low", [-8.0, 0.0, -8.0], [16.0, 6.0, 16.0]),
-                Cube::full_face("step_mid", [-8.0, 6.0, -4.0], [16.0, 6.0, 12.0]),
-                Cube::full_face("step_high", [-8.0, 12.0, 0.0], [16.0, 4.0, 8.0]),
-            ])],
-        )),
+        "stairs" => {
+            let mut m = base(
+                "geometry.stairs_block",
+                vec![std_bone(vec![
+                    Cube::full_face("step_low", [-8.0, 0.0, -8.0], [16.0, 6.0, 16.0]),
+                    Cube::full_face("step_mid", [-8.0, 6.0, -4.0], [16.0, 6.0, 12.0]),
+                    Cube::full_face("step_high", [-8.0, 12.0, 0.0], [16.0, 4.0, 8.0]),
+                ])],
+            );
+            // One collision box per step (arrays need format >= 1.26.0).
+            m.block_props.collision_boxes = vec![
+                EditorBox { origin: [-8.0, 0.0, -8.0], size: [16.0, 6.0, 16.0] },
+                EditorBox { origin: [-8.0, 6.0, -4.0], size: [16.0, 6.0, 12.0] },
+                EditorBox { origin: [-8.0, 12.0, 0.0], size: [16.0, 4.0, 8.0] },
+            ];
+            Some(m)
+        }
         "crate" => {
             let mut m = base(
                 "geometry.crate_block",
@@ -666,21 +680,29 @@ pub fn from_editor_value(v: &Value) -> Model {
         p.sound = get_str(bp.get("sound"), "stone");
         p.placement_rotation = bp.get("placement_rotation").and_then(|x| x.as_bool()).unwrap_or(false);
         p.placement_rotation_offset = get_num(bp.get("placement_rotation_offset").unwrap_or(&Value::Null), 0.0);
+        // Boxes may arrive as {origin,size} or {min,max} (>=1.26.70).
+        fn read_box(b: &Value) -> EditorBox {
+            if b.get("min").map(|v| v.as_arr().is_some()).unwrap_or(false)
+                && b.get("max").map(|v| v.as_arr().is_some()).unwrap_or(false)
+            {
+                let min = get_vec3(b.get("min"), [0.0, 0.0, 0.0]);
+                let max = get_vec3(b.get("max"), [0.0, 0.0, 0.0]);
+                return EditorBox {
+                    origin: min,
+                    size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
+                };
+            }
+            EditorBox {
+                origin: get_vec3(b.get("origin"), [0.0, 0.0, 0.0]),
+                size: get_vec3(b.get("size"), [0.0, 0.0, 0.0]),
+            }
+        }
         if let Some(boxes) = bp.get("collision_boxes").and_then(|x| x.as_arr()) {
-            p.collision_boxes = boxes
-                .iter()
-                .map(|b| EditorBox {
-                    origin: get_vec3(b.get("origin"), [0.0, 0.0, 0.0]),
-                    size: get_vec3(b.get("size"), [0.0, 0.0, 0.0]),
-                })
-                .collect();
+            p.collision_boxes = boxes.iter().map(read_box).collect();
         }
         if let Some(sb) = bp.get("selection_box") {
             if !sb.is_null() {
-                p.selection_box = Some(EditorBox {
-                    origin: get_vec3(sb.get("origin"), [0.0, 0.0, 0.0]),
-                    size: get_vec3(sb.get("size"), [0.0, 0.0, 0.0]),
-                });
+                p.selection_box = Some(read_box(sb));
             }
         }
         if let Some(r) = bp.get("recipe") {
@@ -705,6 +727,19 @@ pub fn from_editor_value(v: &Value) -> Model {
             };
             if let Some(cubes) = b.get("cubes").and_then(|x| x.as_arr()) {
                 for (ci, c) in cubes.iter().enumerate() {
+                    // Editor-model JSON is machine-generated, so a bad
+                    // size is defaulted — but never silently (deep test).
+                    let size_ok = c
+                        .get("size")
+                        .and_then(|s| s.as_arr())
+                        .map(|a| a.len() == 3 && a.iter().all(|n| n.as_num().map(|x| x.is_finite()).unwrap_or(false)))
+                        .unwrap_or(false);
+                    if !size_ok {
+                        m.import_warnings.push(format!(
+                            "bones[{}].cubes[{}] has no valid \"size\"; defaulted to [1,1,1]",
+                            bi, ci
+                        ));
+                    }
                     let mut cube = Cube {
                         name: get_str(c.get("name"), &format!("cube{}", ci + 1)),
                         origin: get_vec3(c.get("origin"), [0.0, 0.0, 0.0]),
@@ -879,14 +914,45 @@ pub fn block_props_to_editor_value(p: &BlockProps) -> Value {
 
 // ---------------------------------------------------- Bedrock file import ---
 /// Parse a Bedrock `.geo.json` file into the editor Model.
+/// Strict vec3 for file import: a present-but-malformed vector is an
+/// error, never a silent substitution (mirrors web/core.js).
+fn strict_vec3(v: Option<&Value>, fallback: Vec3, label: &str) -> Result<Vec3, String> {
+    match v {
+        None => Ok(fallback),
+        Some(val) => match val.as_arr() {
+            Some(a) if a.len() == 3 && a.iter().all(|n| n.as_num().map(|x| x.is_finite()).unwrap_or(false)) => {
+                Ok([a[0].as_num().unwrap(), a[1].as_num().unwrap(), a[2].as_num().unwrap()])
+            }
+            _ => Err(format!("{} must be an array of three numbers", label)),
+        },
+    }
+}
+
 pub fn import_geometry(json: &Value) -> Result<Model, String> {
     let list = json
         .get("minecraft:geometry")
         .and_then(|v| v.as_arr())
         .ok_or("no \"minecraft:geometry\" array found")?;
     let g = list.first().ok_or("empty \"minecraft:geometry\" array")?;
-    let desc = g.get("description");
+    if !matches!(g, Value::Obj(_)) {
+        return Err("\"minecraft:geometry[0]\" must be an object".to_string());
+    }
     let mut m = Model::default();
+    if list.len() > 1 {
+        m.import_warnings.push(format!(
+            "geometry file contains {} geometries; only the first was imported",
+            list.len()
+        ));
+    }
+    if let Some(bv) = g.get("bones") {
+        if bv.as_arr().is_none() {
+            return Err("geometry \"bones\" must be an array".to_string());
+        }
+    }
+    if g.get("bones").and_then(|v| v.as_arr()).map(|b| b.is_empty()).unwrap_or(true) {
+        m.import_warnings.push("geometry has no bones".to_string());
+    }
+    let desc = g.get("description").filter(|d| matches!(d, Value::Obj(_)));
     m.format_version = get_str(json.get("format_version"), "1.12.0");
     if let Some(d) = desc {
         m.identifier = get_str(d.get("identifier"), "geometry.custom_block");
@@ -899,30 +965,43 @@ pub fn import_geometry(json: &Value) -> Result<Model, String> {
     m.bones = Vec::new();
     if let Some(bones) = g.get("bones").and_then(|v| v.as_arr()) {
         for (bi, b) in bones.iter().enumerate() {
+            if !matches!(b, Value::Obj(_)) {
+                return Err(format!("bones[{}] must be an object", bi));
+            }
+            if let Some(cv) = b.get("cubes") {
+                if cv.as_arr().is_none() {
+                    return Err(format!("bones[{}].cubes must be an array", bi));
+                }
+            }
+            let bone_inflate = get_num(b.get("inflate").unwrap_or(&Value::Null), 0.0);
+            let bone_mirror = b.get("mirror").and_then(|x| x.as_bool()).unwrap_or(false);
             let mut bone = Bone {
                 name: get_str(b.get("name"), &format!("bone{}", bi)),
                 parent: b.get("parent").and_then(|p| p.as_str()).map(|s| s.to_string()),
-                mirror: b.get("mirror").and_then(|x| x.as_bool()).unwrap_or(false),
-                pivot: get_vec3(b.get("pivot"), [0.0, 0.0, 0.0]),
-                rotation: get_vec3(b.get("rotation"), [0.0, 0.0, 0.0]),
+                mirror: bone_mirror,
+                pivot: strict_vec3(b.get("pivot"), [0.0, 0.0, 0.0], &format!("bones[{}].pivot", bi))?,
+                rotation: strict_vec3(b.get("rotation"), [0.0, 0.0, 0.0], &format!("bones[{}].rotation", bi))?,
                 cubes: Vec::new(),
                 visible: true,
             };
-            bone.rotation = get_vec3(b.get("rotation"), [0.0, 0.0, 0.0]);
-            let bone_inflate = get_num(b.get("inflate").unwrap_or(&Value::Null), 0.0);
-            let bone_mirror = bone.mirror;
             if let Some(cubes) = b.get("cubes").and_then(|v| v.as_arr()) {
                 for (ci, c) in cubes.iter().enumerate() {
+                    if !matches!(c, Value::Obj(_)) {
+                        return Err(format!("bones[{}].cubes[{}] must be an object", bi, ci));
+                    }
+                    if c.get("size").is_none() {
+                        return Err(format!("bones[{}].cubes[{}] is missing the required \"size\"", bi, ci));
+                    }
                     let mut cube = Cube {
                         name: format!("cube{}", ci + 1),
-                        origin: get_vec3(c.get("origin"), [0.0, 0.0, 0.0]),
-                        size: get_vec3(c.get("size"), [1.0, 1.0, 1.0]),
+                        origin: strict_vec3(c.get("origin"), [0.0, 0.0, 0.0], &format!("bones[{}].cubes[{}].origin", bi, ci))?,
+                        size: strict_vec3(c.get("size"), [1.0, 1.0, 1.0], &format!("bones[{}].cubes[{}].size", bi, ci))?,
                         pivot: if c.get("pivot").map(|p| !p.is_null()).unwrap_or(false) {
-                            Some(get_vec3(c.get("pivot"), [0.0, 0.0, 0.0]))
+                            Some(strict_vec3(c.get("pivot"), [0.0, 0.0, 0.0], &format!("bones[{}].cubes[{}].pivot", bi, ci))?)
                         } else {
                             None
                         },
-                        rotation: get_vec3(c.get("rotation"), [0.0, 0.0, 0.0]),
+                        rotation: strict_vec3(c.get("rotation"), [0.0, 0.0, 0.0], &format!("bones[{}].cubes[{}].rotation", bi, ci))?,
                         inflate: c.get("inflate").and_then(|v| v.as_num()).unwrap_or(bone_inflate),
                         mirror: c.get("mirror").and_then(|v| v.as_bool()).unwrap_or(bone_mirror),
                         per_face: false,
@@ -979,6 +1058,29 @@ fn clean3(v: Vec3) -> Vec3 {
 }
 fn clean2(v: Vec2) -> Vec2 {
     [clean(v[0]), clean(v[1])]
+}
+
+/// "1.21.50" -> [1, 21, 50]; None for anything not X.Y.Z numeric.
+pub fn parse_semver(v: &str) -> Option<[i64; 3]> {
+    let mut parts = [0i64; 3];
+    for (i, part) in v.split('.').enumerate() {
+        if i > 2 {
+            return None;
+        }
+        parts[i] = part.parse::<i64>().ok()?;
+    }
+    if v.split('.').count() != 3 {
+        return None;
+    }
+    Some(parts)
+}
+pub fn cmp_semver(a: [i64; 3], b: [i64; 3]) -> i64 {
+    for i in 0..3 {
+        if a[i] != b[i] {
+            return if a[i] < b[i] { -1 } else { 1 };
+        }
+    }
+    0
 }
 
 /// Blockbench's `calculateVisibleBox`, adapted to file coordinates:
@@ -1277,19 +1379,53 @@ pub fn export_snippets(m: &Model, texture: Option<&str>, sound: Option<&str>, di
             ("size", json::num_vec(b.size)),
         ])
     };
+    // Version facts (MS Learn collision_box docs): arrays and Y<=24
+    // needed 1.21.130 + Upcoming Creator Features; released without
+    // the experiment/format from 1.26.0 (origin/size accepted); from
+    // 1.26.70 collision boxes are {min, max}. Selection keeps
+    // {origin, size} at every version.
+    let model_fv = parse_semver(&m.format_version);
+    let use_min_max_collision = model_fv
+        .map(|fv| cmp_semver(fv, [1, 26, 70]) >= 0)
+        .unwrap_or(false);
+    let minmax_value = |b: &EditorBox| {
+        json::obj(vec![
+            ("min", json::num_vec(b.origin)),
+            (
+                "max",
+                json::num_vec([
+                    b.origin[0] + b.size[0],
+                    b.origin[1] + b.size[1],
+                    b.origin[2] + b.size[2],
+                ]),
+            ),
+        ])
+    };
     let collision_value = if collision_boxes.len() == 1 {
-        box_value(&collision_boxes[0])
+        if use_min_max_collision {
+            minmax_value(&collision_boxes[0])
+        } else {
+            box_value(&collision_boxes[0])
+        }
+    } else if use_min_max_collision {
+        Value::Arr(collision_boxes.iter().map(minmax_value).collect())
     } else {
         Value::Arr(collision_boxes.iter().map(box_value).collect())
     };
     let selection_value = box_value(&selection_box);
-    // MS 1.21.130 update notes: collision_box arrays and Y>16 need format
-    // 1.21.130 (Upcoming Creator Features on that version; released
-    // without both requirements from 1.26.0).
-    let needs_collision_format130 = collision_boxes.len() > 1
+    let needs_modern_collision = collision_boxes.len() > 1
         || collision_boxes.iter().any(|b| b.origin[1] + b.size[1] > 16.0);
-    let block_format_version = if needs_collision_format130 {
-        "1.21.130"
+    let block_format_version_owned: String;
+    let block_format_version: &str = if use_min_max_collision {
+        block_format_version_owned = m.format_version.clone();
+        &block_format_version_owned
+    } else if needs_modern_collision {
+        if model_fv.map(|fv| cmp_semver(fv, [1, 26, 0]) >= 0).unwrap_or(false) {
+            block_format_version_owned = m.format_version.clone();
+            &block_format_version_owned
+        } else {
+            "1.26.0"
+        }
     } else {
         "1.21.50"
     };
@@ -1529,11 +1665,9 @@ pub fn build_addon_packs(
     let rp_header = uuid("rp:header");
     let rp_module = uuid("rp:module");
     let json_bytes = |v: &Value| (json::stringify(v, true) + "\n").into_bytes();
-    let min_engine_version = if block_def.get("format_version").and_then(|v| v.as_str()) == Some("1.21.130") {
-        [1, 21, 130]
-    } else {
-        [1, 21, 50]
-    };
+    let min_engine_version = parse_semver(block_def.get("format_version").and_then(|v| v.as_str()).unwrap_or(""))
+        .filter(|fv| cmp_semver(*fv, [1, 26, 0]) >= 0)
+        .unwrap_or([1, 21, 50]);
 
     let bp_manifest = pack_manifest(
         &format!("{} (Behavior Pack)", display),
@@ -2213,12 +2347,19 @@ mod tests {
 
     #[test]
     fn editable_collision_selection_boxes_and_bbb034() {
+        // The stairs preset ships one collision box per step (3 boxes).
         let base = preset("stairs").unwrap();
+        assert_eq!(base.block_props.collision_boxes.len(), 3);
         let (_, blockdef, _, voxel) = export_snippets(&base, None, None, None, None).unwrap();
-        assert_eq!(blockdef.get("format_version").and_then(|v| v.as_str()), Some("1.21.50"));
+        assert_eq!(blockdef.get("format_version").and_then(|v| v.as_str()), Some("1.26.0"));
         let comps0 = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
-        assert_eq!(comps0.get("minecraft:collision_box").unwrap().get("size").unwrap().as_arr().unwrap()[1].as_num(), Some(16.0));
-        assert!(voxel.get("minecraft:collision_box").unwrap().get("origin").is_some());
+        let preset_boxes = comps0.get("minecraft:collision_box").unwrap().as_arr().unwrap();
+        assert_eq!(preset_boxes.len(), 3);
+        assert_eq!(preset_boxes[2].get("size").unwrap().as_arr().unwrap()[1].as_num(), Some(4.0));
+        assert_eq!(voxel.get("minecraft:collision_box").unwrap().as_arr().unwrap().len(), 3);
+        // A single-box model still exports at the 1.21.50 baseline.
+        let (_, blockdef_single, _, _) = export_snippets(&preset("full").unwrap(), None, None, None, None).unwrap();
+        assert_eq!(blockdef_single.get("format_version").and_then(|v| v.as_str()), Some("1.21.50"));
 
         let mut m = preset("stairs").unwrap();
         m.block_props.collision_boxes = vec![
@@ -2230,7 +2371,8 @@ mod tests {
             size: [16.0, 16.0, 16.0],
         });
         let (_, blockdef, _, voxel) = export_snippets(&m, None, None, None, None).unwrap();
-        assert_eq!(blockdef.get("format_version").and_then(|v| v.as_str()), Some("1.21.130"));
+        // Arrays released without the experiment in 1.26.0 (MS Learn).
+        assert_eq!(blockdef.get("format_version").and_then(|v| v.as_str()), Some("1.26.0"));
         let comps = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
         let collision = comps.get("minecraft:collision_box").unwrap().as_arr().unwrap();
         assert_eq!(collision.len(), 2);
@@ -2243,10 +2385,10 @@ mod tests {
         let rp_man = json::parse(std::str::from_utf8(entry(&packs.rp, "manifest.json")).unwrap()).unwrap();
         let bp_min = bp_man.get("header").unwrap().get("min_engine_version").unwrap().as_arr().unwrap();
         let rp_min = rp_man.get("header").unwrap().get("min_engine_version").unwrap().as_arr().unwrap();
-        assert_eq!(bp_min.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [1.0, 21.0, 130.0]);
-        assert_eq!(rp_min.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [1.0, 21.0, 130.0]);
+        assert_eq!(bp_min.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [1.0, 26.0, 0.0]);
+        assert_eq!(rp_min.iter().map(|v| v.as_num().unwrap()).collect::<Vec<f64>>(), [1.0, 26.0, 0.0]);
         let packed_def = json::parse(std::str::from_utf8(entry(&packs.bp, "blocks/stairs_block.json")).unwrap()).unwrap();
-        assert_eq!(packed_def.get("format_version").and_then(|v| v.as_str()), Some("1.21.130"));
+        assert_eq!(packed_def.get("format_version").and_then(|v| v.as_str()), Some("1.26.0"));
 
         let mut tall = preset("full").unwrap();
         tall.block_props.collision_boxes = vec![EditorBox {
@@ -2254,7 +2396,7 @@ mod tests {
             size: [16.0, 20.0, 16.0],
         }];
         let (_, blockdef2, _, _) = export_snippets(&tall, None, None, None, None).unwrap();
-        assert_eq!(blockdef2.get("format_version").and_then(|v| v.as_str()), Some("1.21.130"));
+        assert_eq!(blockdef2.get("format_version").and_then(|v| v.as_str()), Some("1.26.0"));
 
         let mut bad_sel = preset("full").unwrap();
         bad_sel.block_props.selection_box = Some(EditorBox {
@@ -2278,6 +2420,77 @@ mod tests {
             .collect();
         let issues = crate::validate::validate(&many);
         assert!(issues.iter().any(|i| i.code == "BBB034" && i.message.contains("at most 16")), "{:?}", issues);
+    }
+
+    #[test]
+    fn collision_minmax_from_1_26_70() {
+        assert_eq!(parse_semver("1.26.70"), Some([1, 26, 70]));
+        assert_eq!(parse_semver("banana"), None);
+        assert_eq!(parse_semver("1.26"), None);
+        assert!(cmp_semver([1, 26, 0], [1, 26, 70]) < 0);
+
+        let mut m = preset("full").unwrap();
+        m.format_version = "1.26.70".to_string();
+        m.block_props.collision_boxes = vec![
+            EditorBox { origin: [-8.0, 0.0, -8.0], size: [16.0, 8.0, 16.0] },
+            EditorBox { origin: [-8.0, 8.0, -8.0], size: [16.0, 16.0, 16.0] },
+        ];
+        let (_, blockdef, _, _) = export_snippets(&m, None, None, None, None).unwrap();
+        assert_eq!(blockdef.get("format_version").and_then(|v| v.as_str()), Some("1.26.70"));
+        let comps = blockdef.get("minecraft:block").unwrap().get("components").unwrap();
+        let collision = comps.get("minecraft:collision_box").unwrap().as_arr().unwrap();
+        assert_eq!(collision.len(), 2);
+        let min0 = collision[0].get("min").unwrap().as_arr().unwrap();
+        let max1 = collision[1].get("max").unwrap().as_arr().unwrap();
+        assert_eq!(min0[1].as_num(), Some(0.0));
+        assert_eq!(max1[1].as_num(), Some(24.0));
+        assert!(collision[0].get("origin").is_none());
+        // Selection box stays origin/size.
+        assert!(comps.get("minecraft:selection_box").unwrap().get("origin").is_some());
+        assert!(!crate::validate::validate(&m).iter().any(|i| i.code == "BBB002"));
+
+        // {min, max} editor input converts back to origin/size.
+        let model = from_editor_value(&json::obj(vec![
+            ("bones", Value::Arr(vec![])),
+            ("block_props", json::parse(r#"{"collision_boxes":[{"min":[-8,0,-8],"max":[8,24,8]}]}"#).unwrap()),
+        ]));
+        assert_eq!(model.block_props.collision_boxes.len(), 1);
+        assert_eq!(model.block_props.collision_boxes[0].size, [16.0, 24.0, 16.0]);
+    }
+
+    #[test]
+    fn damaged_geometry_import_is_strict() {
+        let wrap = |cubes: &str| -> Value {
+            json::parse(&format!(
+                r#"{{"format_version":"1.12.0","minecraft:geometry":[{{"description":{{"identifier":"geometry.x"}},"bones":[{{"name":"b","cubes":{}}}]}}]}}"#,
+                cubes
+            ))
+            .unwrap()
+        };
+        // Missing size must not become a silent [1,1,1].
+        let err = import_geometry(&wrap(r#"[{"origin":[0,0,0]}]"#)).unwrap_err();
+        assert!(err.contains("missing the required \"size\""), "{}", err);
+        // Non-numeric size component.
+        let err = import_geometry(&wrap(r#"[{"origin":[0,0,0],"size":["big",8,8]}]"#)).unwrap_err();
+        assert!(err.contains("must be an array of three numbers"), "{}", err);
+        // Short origin vector.
+        let err = import_geometry(&wrap(r#"[{"origin":[0,0],"size":[1,1,1]}]"#)).unwrap_err();
+        assert!(err.contains("origin must be an array of three numbers"), "{}", err);
+        // Bones not an array.
+        let bad = json::parse(r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.x"},"bones":{"not":"array"}}]}"#).unwrap();
+        let err = import_geometry(&bad).unwrap_err();
+        assert!(err.contains("\"bones\" must be an array"), "{}", err);
+        // Cube not an object.
+        let err = import_geometry(&wrap("[42]")).unwrap_err();
+        assert!(err.contains("must be an object"), "{}", err);
+        // Two geometries: first imported, warning recorded (not silent).
+        let two = json::parse(r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.x"},"bones":[{"name":"b","cubes":[{"origin":[0,0,0],"size":[16,16,16]}]}]},{"description":{"identifier":"geometry.second"},"bones":[{"name":"b2","cubes":[{"origin":[0,0,0],"size":[4,4,4]}]}]}]}"#).unwrap();
+        let m = import_geometry(&two).unwrap();
+        assert_eq!(m.identifier, "geometry.x");
+        assert!(m.import_warnings.iter().any(|w| w.contains("2 geometries")), "{:?}", m.import_warnings);
+        // Well-formed file: no warnings.
+        let good = import_geometry(&wrap(r#"[{"origin":[0,0,0],"size":[16,16,16]}]"#)).unwrap();
+        assert!(good.import_warnings.is_empty());
     }
 
     fn canonical(v: &Value) -> Value {

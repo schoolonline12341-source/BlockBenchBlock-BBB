@@ -9,7 +9,7 @@ import {
   boxUvRects, resolveFaceUv, renderPixels, FACES, makeModel, makeBone, makeCube,
   autoVisibleBounds, blockBox, exportSnippets,
   crc32, zipStore, deterministicUuid, buildAddonPacks, buildAddon, collectMaterialInstances, recipeSnippet,
-  makeProject, importProject, normalizeModel,
+  makeProject, importProject, normalizeModel, parseSemver, cmpSemver, defaultBlockProps,
 } from '../web/core.js';
 
 // Minimal stored-ZIP reader for tests (local headers only).
@@ -506,10 +506,17 @@ ok('project round-trip preserves namespace/block props/texture/pack version', ()
   assert.equal(bare.block_props.category, 'construction');
 });
 
-ok('editable collision/selection boxes: multi-box export, 1.21.130 bump, BBB034', () => {
+ok('editable collision/selection boxes: multi-box export, 1.26.0 bump, BBB034', () => {
+  // The stairs preset ships one collision box per step (3 boxes).
   const def = exportSnippets(PRESETS.stairs());
-  assert.equal(def.block_definition.format_version, '1.21.50');
-  assert.equal(def.block_definition['minecraft:block'].components['minecraft:collision_box'].size[1], 16);
+  assert.equal(def.block_definition.format_version, '1.26.0');
+  const presetBoxes = def.block_definition['minecraft:block'].components['minecraft:collision_box'];
+  assert.equal(presetBoxes.length, 3);
+  assert.equal(presetBoxes[2].size[1], 4);
+  // A single-box model still exports at the 1.21.50 baseline.
+  const single = exportSnippets(PRESETS.full());
+  assert.equal(single.block_definition.format_version, '1.21.50');
+  assert.equal(single.block_definition['minecraft:block'].components['minecraft:collision_box'].size[1], 16);
 
   const m = PRESETS.stairs();
   m.block_props.collision_boxes = [
@@ -519,22 +526,24 @@ ok('editable collision/selection boxes: multi-box export, 1.21.130 bump, BBB034'
   m.block_props.selection_box = { origin: [-8, 0, -8], size: [16, 16, 16] };
   const s = exportSnippets(m);
   const comps = s.block_definition['minecraft:block'].components;
-  assert.equal(s.block_definition.format_version, '1.21.130');
+  // Arrays were released without the Upcoming Creator Features
+  // experiment in 1.26.0 (MS Learn); 1.21.130 would need it enabled.
+  assert.equal(s.block_definition.format_version, '1.26.0');
   assert.deepEqual(comps['minecraft:collision_box'], m.block_props.collision_boxes);
   assert.deepEqual(comps['minecraft:selection_box'], m.block_props.selection_box);
   assert.deepEqual(s.voxel_shape['minecraft:collision_box'], m.block_props.collision_boxes);
   const packs = buildAddonPacks(m);
   const bpMan = JSON.parse(dec(packs.bp.find(([n]) => n === 'manifest.json')[1]));
   const rpMan = JSON.parse(dec(packs.rp.find(([n]) => n === 'manifest.json')[1]));
-  assert.deepEqual(bpMan.header.min_engine_version, [1, 21, 130]);
-  assert.deepEqual(rpMan.header.min_engine_version, [1, 21, 130]);
+  assert.deepEqual(bpMan.header.min_engine_version, [1, 26, 0]);
+  assert.deepEqual(rpMan.header.min_engine_version, [1, 26, 0]);
   const packedDef = JSON.parse(dec(packs.bp.find(([n]) => n === 'blocks/stairs_block.json')[1]));
-  assert.equal(packedDef.format_version, '1.21.130');
+  assert.equal(packedDef.format_version, '1.26.0');
 
   const tall = PRESETS.full();
   tall.block_props.collision_boxes = [{ origin: [-8, 0, -8], size: [16, 20, 16] }];
   const tallS = exportSnippets(tall);
-  assert.equal(tallS.block_definition.format_version, '1.21.130');
+  assert.equal(tallS.block_definition.format_version, '1.26.0');
   assert.equal(tallS.block_definition['minecraft:block'].components['minecraft:collision_box'].size[1], 20);
 
   const badSel = PRESETS.full();
@@ -605,6 +614,77 @@ ok('committed examples/*.geo.json validate cleanly and match preset exports', ()
     const preset = byPreset[f];
     if (preset) assert.deepStrictEqual(exportGeometry(PRESETS[preset]()), fileJson, `${f} != PRESETS.${preset} export`);
   }
+});
+
+ok('collision versions: 1.26.70 uses min/max, min/max input converts back', () => {
+  assert.deepEqual(parseSemver('1.26.70'), [1, 26, 70]);
+  assert.equal(parseSemver('banana'), null);
+  assert.equal(parseSemver('1.26'), null);
+  assert.ok(cmpSemver([1, 26, 0], [1, 26, 70]) < 0);
+  assert.ok(cmpSemver([1, 21, 50], [1, 26, 0]) < 0);
+
+  const m = PRESETS.full();
+  m.format_version = '1.26.70';
+  m.block_props.collision_boxes = [
+    { origin: [-8, 0, -8], size: [16, 8, 16] },
+    { origin: [-8, 8, -8], size: [16, 16, 16] },
+  ];
+  const s = exportSnippets(m);
+  assert.equal(s.block_definition.format_version, '1.26.70');
+  assert.deepEqual(s.block_definition['minecraft:block'].components['minecraft:collision_box'], [
+    { min: [-8, 0, -8], max: [8, 8, 8] },
+    { min: [-8, 8, -8], max: [8, 24, 8] },
+  ]);
+  // Selection box stays origin/size at every version.
+  assert.ok('origin' in s.block_definition['minecraft:block'].components['minecraft:selection_box']);
+  assert.ok(!validateModel(m).some((i) => i.code === 'BBB002'));
+
+  // Model already targeting >= 1.26.0 keeps its version for arrays.
+  const m2 = PRESETS.full();
+  m2.format_version = '1.26.0';
+  m2.block_props.collision_boxes = [
+    { origin: [-8, 0, -8], size: [16, 8, 16] },
+    { origin: [-8, 8, -8], size: [16, 8, 16] },
+  ];
+  const s2 = exportSnippets(m2);
+  assert.equal(s2.block_definition.format_version, '1.26.0');
+  assert.deepEqual(s2.block_definition['minecraft:block'].components['minecraft:collision_box'][0],
+    { origin: [-8, 0, -8], size: [16, 8, 16] });
+
+  // {min, max} input (e.g. a 1.26.70 file) normalises to origin/size.
+  const props = defaultBlockProps({ collision_boxes: [{ min: [-8, 0, -8], max: [8, 24, 8] }] });
+  assert.deepEqual(props.collision_boxes, [{ origin: [-8, 0, -8], size: [16, 24, 16] }]);
+});
+
+ok('damaged geometry import: strict errors, multi-geometry warning (deep test)', () => {
+  const wrap = (cubes, extra = {}) => ({
+    format_version: '1.12.0',
+    'minecraft:geometry': [{ description: { identifier: 'geometry.x' }, bones: [{ name: 'b', cubes }], ...extra }],
+  });
+  // Missing size must not become a silent [1,1,1].
+  assert.throws(() => importGeometry(wrap([{ origin: [0, 0, 0] }])), /missing the required "size"/);
+  // Non-numeric size component.
+  assert.throws(() => importGeometry(wrap([{ origin: [0, 0, 0], size: ['big', 8, 8] }])), /must be an array of three numbers/);
+  // Short vector.
+  assert.throws(() => importGeometry(wrap([{ origin: [0, 0], size: [1, 1, 1] }])), /origin must be an array of three numbers/);
+  // Bones not an array (was: "(g.bones || []).map is not a function").
+  assert.throws(() => importGeometry({
+    format_version: '1.12.0',
+    'minecraft:geometry': [{ description: { identifier: 'geometry.x' }, bones: { not: 'array' } }],
+  }), /"bones" must be an array/);
+  // Cube not an object.
+  assert.throws(() => importGeometry(wrap([42])), /must be an object/);
+  // Geometry entry not an object.
+  assert.throws(() => importGeometry({ 'minecraft:geometry': [null] }), /must be an object/);
+  // Two geometries: first imported, warning attached (not silent loss).
+  const two = wrap([{ origin: [0, 0, 0], size: [16, 16, 16] }]);
+  two['minecraft:geometry'].push({ description: { identifier: 'geometry.second' }, bones: [{ name: 'b2', cubes: [{ origin: [0, 0, 0], size: [4, 4, 4] }] }] });
+  const m = importGeometry(two);
+  assert.equal(m.identifier, 'geometry.x');
+  assert.ok((m.importWarnings || []).some((w) => /2 geometries/.test(w)));
+  // Well-formed file imports with no warnings.
+  const good = importGeometry(wrap([{ origin: [0, 0, 0], size: [16, 16, 16] }]));
+  assert.equal(good.importWarnings, undefined);
 });
 
 console.log(`\n${passed} tests passed`);

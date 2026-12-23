@@ -228,7 +228,7 @@ pub fn validate(model: &Model) -> Vec<Issue> {
             );
         }
     }
-    if !["1.12.0", "1.14.0", "1.16.0"].contains(&model.format_version.as_str()) {
+    if !["1.12.0", "1.14.0", "1.16.0", "1.26.0", "1.26.70"].contains(&model.format_version.as_str()) {
         warn(
             "BBB002",
             format!(

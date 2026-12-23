@@ -124,6 +124,14 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
                 }
                 _ => None,
             };
+            let cube_count: usize = model.bones.iter().map(|b| b.cubes.len()).sum();
+            if cube_count > render::MAX_RENDER_CUBES {
+                return Err(format!(
+                    "model has {} cubes; render limit is {} cubes",
+                    cube_count,
+                    render::MAX_RENDER_CUBES
+                ));
+            }
             let img = render::render_pixels(&model, texture.as_ref(), &RenderOpts { size, yaw, pitch, background: [0, 0, 0, 0] });
             Ok(json::obj(vec![
                 ("png_b64", Value::Str(crate::base64::encode(&png::encode(&img)))),

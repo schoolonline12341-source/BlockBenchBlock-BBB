@@ -374,6 +374,18 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                 }
                 _ => {
                     // /api/render
+                    let cube_count: usize = model_v.bones.iter().map(|b| b.cubes.len()).sum();
+                    if cube_count > render::MAX_RENDER_CUBES {
+                        return respond_error(
+                            stream,
+                            413,
+                            &format!(
+                                "model has {} cubes; render limit is {} cubes",
+                                cube_count,
+                                render::MAX_RENDER_CUBES
+                            ),
+                        );
+                    }
                     let size = payload
                         .get("size")
                         .and_then(|v| v.as_num())

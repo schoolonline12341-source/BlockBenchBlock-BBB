@@ -79,6 +79,35 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     None
 }
 
+/// Reject flags the command does not know, instead of silently
+/// ignoring typos like `--fromat-version` (deep test). Supports both
+/// `--flag value` and `--flag=value` forms for value flags.
+fn unknown_flag(args: &[String], value_flags: &[&str], bool_flags: &[&str]) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a.starts_with("--") {
+            let (full, has_eq) = match a.find('=') {
+                Some(p) => (&a[..p], true),
+                None => (a.as_str(), false),
+            };
+            if value_flags.contains(&full) {
+                if !has_eq {
+                    i += 1; // skip the flag's value
+                }
+            } else if bool_flags.contains(&full) {
+                if has_eq {
+                    return Some(format!("flag {} takes no value", full));
+                }
+            } else {
+                return Some(format!("unknown flag {}", full));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn positional<'a>(args: &'a [String], skip_flags_with_values: &[&str]) -> Option<&'a str> {
     let mut i = 0;
     while i < args.len() {
@@ -111,7 +140,11 @@ fn model_from_any(v: &Value) -> Result<model::Model, String> {
 fn load_model(path: &str) -> Result<model::Model, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {}", path, e))?;
     let v = json::parse(&text).map_err(|e| format!("{}: invalid JSON: {}", path, e))?;
-    model_from_any(&v).map_err(|e| format!("{}: {}", path, e))
+    let model = model_from_any(&v).map_err(|e| format!("{}: {}", path, e))?;
+    for w in &model.import_warnings {
+        eprintln!("warning: {}: {}", path, w);
+    }
+    Ok(model)
 }
 
 fn run(args: &[String]) -> i32 {
@@ -135,13 +168,20 @@ fn run(args: &[String]) -> i32 {
         "pack" => cmd_pack(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "plugin" => cmd_plugin(&args[1..]),
-        "serve" => match server::serve(flag(&args[1..], "--bind").unwrap_or("127.0.0.1:8080")) {
-            Ok(()) => 0,
-            Err(e) => {
+        "serve" => {
+            if let Some(e) = unknown_flag(&args[1..], &["--bind"], &[]) {
                 eprintln!("bbb serve: {}", e);
                 2
+            } else {
+                match server::serve(flag(&args[1..], "--bind").unwrap_or("127.0.0.1:8080")) {
+                    Ok(()) => 0,
+                    Err(e) => {
+                        eprintln!("bbb serve: {}", e);
+                        2
+                    }
+                }
             }
-        },
+        }
         "mcp" => match mcp::serve_stdio() {
             Ok(()) => 0,
             Err(e) => {
@@ -165,6 +205,10 @@ fn cmd_plugin(args: &[String]) -> i32 {
     // AI must never run a plugin without the requester's consent.
     if args.first().map(|s| s.as_str()) != Some("list") {
         eprintln!("usage: bbb plugin list [--json]");
+        return 2;
+    }
+    if let Some(e) = unknown_flag(&args[1..], &[], &["--json"]) {
+        eprintln!("bbb plugin list: {}", e);
         return 2;
     }
     if args.iter().any(|a| a == "--json") {
@@ -209,6 +253,10 @@ fn cmd_plugin(args: &[String]) -> i32 {
 }
 
 fn cmd_new(args: &[String]) -> i32 {
+    if let Some(e) = unknown_flag(args, &["--preset"], &["--project"]) {
+        eprintln!("bbb new: {}", e);
+        return 2;
+    }
     let path = match positional(args, &["--preset"]) {
         Some(p) => p.to_string(),
         None => {
@@ -257,6 +305,10 @@ fn cmd_new(args: &[String]) -> i32 {
 }
 
 fn cmd_validate(args: &[String]) -> i32 {
+    if let Some(e) = unknown_flag(args, &[], &["--json"]) {
+        eprintln!("bbb validate: {}", e);
+        return 2;
+    }
     let path = match positional(args, &[]) {
         Some(p) => p.to_string(),
         None => {
@@ -297,6 +349,10 @@ fn cmd_validate(args: &[String]) -> i32 {
 }
 
 fn cmd_info(args: &[String]) -> i32 {
+    if let Some(e) = unknown_flag(args, &[], &["--json"]) {
+        eprintln!("bbb info: {}", e);
+        return 2;
+    }
     let path = match positional(args, &[]) {
         Some(p) => p.to_string(),
         None => {
@@ -349,6 +405,16 @@ fn fmt(n: f64) -> String {
 }
 
 fn cmd_export(args: &[String]) -> i32 {
+    if let Some(e) = unknown_flag(args, &["--out", "--format-version", "--namespace", "--texture", "--sound", "--display-name"], &[]) {
+        eprintln!("bbb export: {}", e);
+        return 2;
+    }
+    if let Some(fv) = flag(args, "--format-version") {
+        if model::parse_semver(fv).is_none() {
+            eprintln!("bbb export: --format-version \"{}\" is not a version (expected e.g. 1.12.0)", fv);
+            return 2;
+        }
+    }
     let path = match positional(args, &["--out", "--format-version", "--namespace", "--texture", "--sound", "--display-name"]) {
         Some(p) => p.to_string(),
         None => {
@@ -496,6 +562,10 @@ fn apply_render_method(m: &mut model::Model, v: &str) -> Result<(), String> {
 }
 
 fn cmd_pack(args: &[String]) -> i32 {
+    if let Some(e) = unknown_flag(args, &["--out", "--namespace", "--texture", "--texture-png", "--pack-version", "--sound", "--display-name", "--render-method"], &[]) {
+        eprintln!("bbb pack: {}", e);
+        return 2;
+    }
     let path = match positional(args, &["--out", "--namespace", "--texture", "--texture-png", "--pack-version", "--sound", "--display-name", "--render-method"]) {
         Some(p) => p.to_string(),
         None => {
@@ -570,6 +640,10 @@ fn cmd_pack(args: &[String]) -> i32 {
 }
 
 fn cmd_render(args: &[String]) -> i32 {
+    if let Some(e) = unknown_flag(args, &["--texture", "--out", "--size", "--yaw", "--pitch"], &[]) {
+        eprintln!("bbb render: {}", e);
+        return 2;
+    }
     let path = match positional(args, &["--texture", "--out", "--size", "--yaw", "--pitch"]) {
         Some(p) => p.to_string(),
         None => {
@@ -584,6 +658,15 @@ fn cmd_render(args: &[String]) -> i32 {
             return 2;
         }
     };
+    let cube_count: usize = m.bones.iter().map(|b| b.cubes.len()).sum();
+    if cube_count > render::MAX_RENDER_CUBES {
+        eprintln!(
+            "bbb render: model has {} cubes; render limit is {} cubes",
+            cube_count,
+            render::MAX_RENDER_CUBES
+        );
+        return 2;
+    }
     let texture = match flag(args, "--texture") {
         Some(tp) => match load_texture(tp) {
             Ok(t) => Some(t),
@@ -647,5 +730,23 @@ mod tests {
         let proj = model::make_project(&geo_preset, None, 1.0);
         let (back, _, _) = model::import_project(&proj).unwrap();
         assert_eq!(back.block_props.render_method, "alpha_test");
+    }
+
+    #[test]
+    fn unknown_flags_are_reported() {
+        let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Known value flags (both forms) and bools pass.
+        assert!(unknown_flag(&v(&["f.json", "--out", "dir", "--texture=t.png"]), &["--out", "--texture"], &[]).is_none());
+        assert!(unknown_flag(&v(&["f.json", "--json"]), &[], &["--json"]).is_none());
+        // A value that looks like a flag is consumed as the value.
+        assert!(unknown_flag(&v(&["--out", "--weird", "f.json"]), &["--out"], &[]).is_none());
+        // Typos and stray flags are reported by name.
+        let err = unknown_flag(&v(&["f.json", "--fromat-version", "1.12.0"]), &["--format-version"], &[]).unwrap();
+        assert!(err.contains("--fromat-version"), "{}", err);
+        // Bool flag with a value is an error.
+        let err = unknown_flag(&v(&["--json=true"]), &[], &["--json"]).unwrap();
+        assert!(err.contains("takes no value"), "{}", err);
+        // Non-flag positionals are untouched.
+        assert!(unknown_flag(&v(&["a.geo.json", "b.geo.json"]), &[], &[]).is_none());
     }
 }

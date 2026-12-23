@@ -62,6 +62,12 @@ fn sample_texel(tex: &RgbaImage, u: f64, v: f64) -> [u8; 4] {
     [tex.data[i], tex.data[i + 1], tex.data[i + 2], tex.data[i + 3]]
 }
 
+/// Cube ceiling for raster renders. The software rasterizer is
+/// roughly linear in cubes x pixels touched: 20,000 cubes at size
+/// 1024 took over 60s in the deep test, so /api/render and
+/// `bbb render` refuse larger models instead of hanging.
+pub const MAX_RENDER_CUBES: usize = 5000;
+
 pub struct RenderOpts {
     pub size: u32,
     pub yaw: f64,
