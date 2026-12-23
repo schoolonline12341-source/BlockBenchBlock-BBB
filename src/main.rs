@@ -87,12 +87,14 @@ fn positional<'a>(args: &'a [String], skip_flags_with_values: &[&str]) -> Option
 }
 
 fn model_from_any(v: &Value) -> Result<model::Model, String> {
-    if v.get("minecraft:geometry").is_some() {
+    if v.get("app").and_then(|x| x.as_str()) == Some("bbb-project") {
+        model::import_project(v).map(|(m, _, _)| m)
+    } else if v.get("minecraft:geometry").is_some() {
         model::import_geometry(v)
     } else if v.get("bones").is_some() {
         Ok(model::from_editor_value(v))
     } else {
-        Err("expected a Bedrock geometry file (\"minecraft:geometry\") or an editor model (\"bones\")".to_string())
+        Err("expected a Bedrock geometry file (\"minecraft:geometry\"), a BBB project file, or an editor model (\"bones\")".to_string())
     }
 }
 

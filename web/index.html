@@ -23,6 +23,8 @@
     </div>
     <button class="menu-btn" id="btn-import">Import .geo.json</button>
     <input type="file" id="file-import" accept=".json,application/json" hidden>
+    <button class="menu-btn" id="btn-project" title="Open a .bbb.json project file">Open project</button>
+    <input type="file" id="file-project" accept=".json,application/json" hidden>
     <div class="menu-group">
       <button class="menu-btn primary" id="btn-export" aria-haspopup="true">Export ▾</button>
       <div class="dropdown" id="menu-export" hidden>
@@ -35,6 +37,7 @@
         <button data-export="recipe">Crafting recipe (.recipe.json)</button>
         <button data-export="png">Preview PNG (server render)</button>
         <button data-export="copy">Copy geometry JSON</button>
+        <button data-export="project">Project file (.bbb.json)</button>
       </div>
     </div>
     <button class="menu-btn" id="btn-validate">Validate</button>

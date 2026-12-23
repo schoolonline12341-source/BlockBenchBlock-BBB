@@ -1529,6 +1529,34 @@ pub fn recipe_pattern(shape: &str) -> Vec<&'static str> {
     }
 }
 
+/// Build a BBB project file value (editor model + texture data URL +
+/// pack version). Mirrors JS makeProject.
+pub fn make_project(m: &Model, texture_data_url: Option<&str>, pack_version: f64) -> Value {
+    json::obj(vec![
+        ("app", Value::Str("bbb-project".to_string())),
+        ("version", Value::Num(1.0)),
+        ("model", to_editor_value(m)),
+        ("pack_version", Value::Num(pack_version)),
+        (
+            "texture",
+            texture_data_url.map(|s| Value::Str(s.to_string())).unwrap_or(Value::Null),
+        ),
+    ])
+}
+
+/// Parse a BBB project file into (model, texture data URL, pack version).
+/// Mirrors JS importProject.
+pub fn import_project(v: &Value) -> Result<(Model, Option<String>, f64), String> {
+    if v.get("app").and_then(|x| x.as_str()) != Some("bbb-project") {
+        return Err("not a BlockBenchBlock project file".to_string());
+    }
+    let model_v = v.get("model").ok_or("project file has no \"model\"")?;
+    let model = from_editor_value(model_v);
+    let texture = v.get("texture").and_then(|x| x.as_str()).map(|s| s.to_string());
+    let pack_version = v.get("pack_version").and_then(|x| x.as_num()).unwrap_or(1.0);
+    Ok((model, texture, pack_version))
+}
+
 /// Shaped crafting recipe for this block (BP recipes/<name>.json), when
 /// block_props.recipe is enabled. Mirrors JS buildRecipe.
 pub fn recipe_snippet(m: &Model, namespace: Option<&str>) -> Result<Option<Value>, String> {
@@ -1967,6 +1995,22 @@ mod tests {
         assert!(rotations.iter().any(|(c, y)| c.contains("'south'") && *y == 180.0), "{:?}", rotations);
         assert!(rotations.iter().any(|(c, y)| c.contains("'west'") && *y == 90.0), "{:?}", rotations);
         assert!(rotations.iter().any(|(c, y)| c.contains("'east'") && *y == 270.0), "{:?}", rotations);
+    }
+
+    #[test]
+    fn project_roundtrip() {
+        let mut m = preset("slab").unwrap();
+        m.namespace = "demo".to_string();
+        m.block_props.destroy_time = Some(3.0);
+        m.block_props.category = "nature".to_string();
+        let proj = make_project(&m, Some("data:image/png;base64,AAAA"), 7.0);
+        let (m2, tex, pack_version) = import_project(&proj).unwrap();
+        assert_eq!(m2.namespace, "demo");
+        assert_eq!(m2.block_props.destroy_time, Some(3.0));
+        assert_eq!(m2.block_props.category, "nature");
+        assert_eq!(tex.as_deref(), Some("data:image/png;base64,AAAA"));
+        assert_eq!(pack_version, 7.0);
+        assert!(import_project(&json::obj(vec![])).is_err());
     }
 
     fn canonical(v: &Value) -> Value {

@@ -9,6 +9,7 @@ import {
   boxUvRects, resolveFaceUv, renderPixels, FACES, makeModel, makeBone, makeCube,
   autoVisibleBounds, blockBox, exportSnippets,
   crc32, zipStore, deterministicUuid, buildAddonPacks, buildAddon, collectMaterialInstances, recipeSnippet,
+  makeProject, importProject, normalizeModel,
 } from '../web/core.js';
 
 // Minimal stored-ZIP reader for tests (local headers only).
@@ -435,6 +436,26 @@ ok('placement rotation: trait + cardinal permutations', () => {
   assert.equal(b.permutations.length, 4);
   const byDir = Object.fromEntries(b.permutations.map((p) => [p.condition.match(/== '(\w+)'/)[1], p.components['minecraft:transformation'].rotation]));
   assert.deepEqual(byDir, { north: [0, 0, 0], south: [0, 180, 0], west: [0, 90, 0], east: [0, 270, 0] });
+});
+
+ok('project round-trip preserves namespace/block props/texture/pack version', () => {
+  const m = PRESETS.slab();
+  m.namespace = 'demo';
+  m.block_props.destroy_time = 3;
+  m.block_props.category = 'nature';
+  const proj = makeProject(m, { textureDataUrl: 'data:image/png;base64,AAAA', packVersion: 7 });
+  assert.equal(proj.app, 'bbb-project');
+  assert.equal(proj.version, 1);
+  const back = importProject(JSON.parse(JSON.stringify(proj)));
+  assert.equal(back.model.namespace, 'demo');
+  assert.equal(back.model.block_props.destroy_time, 3);
+  assert.equal(back.model.block_props.category, 'nature');
+  assert.equal(back.textureDataUrl, 'data:image/png;base64,AAAA');
+  assert.equal(back.packVersion, 7);
+  assert.throws(() => importProject({ minecraft_geometry: [] }), /not a BlockBenchBlock project/);
+  const bare = normalizeModel({ bones: [] });
+  assert.equal(bare.namespace, 'bbb');
+  assert.equal(bare.block_props.category, 'construction');
 });
 
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {

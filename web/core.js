@@ -924,6 +924,40 @@ export function exportSnippets(model, opts = {}) {
   };
 }
 
+// ------------------------------------------------------------- project files --
+// A BBB project file bundles everything the editor needs to reopen a block:
+// the editor model (geometry + namespace + block properties), the texture
+// as a PNG data URL (or null), and the add-on pack version counter.
+export function normalizeModel(model) {
+  if (!model || typeof model !== 'object') throw new Error('model is not an object');
+  model.namespace = model.namespace || 'bbb';
+  model.block_props = defaultBlockProps(model.block_props || {});
+  if (!Array.isArray(model.bones)) model.bones = [];
+  for (const bone of model.bones) if (!Array.isArray(bone.cubes)) bone.cubes = [];
+  return model;
+}
+
+export function makeProject(model, opts = {}) {
+  return {
+    app: 'bbb-project',
+    version: 1,
+    model: normalizeModel(JSON.parse(JSON.stringify(model))),
+    pack_version: opts.packVersion ?? 1,
+    texture: opts.textureDataUrl || null,
+  };
+}
+
+export function importProject(json) {
+  if (!json || json.app !== 'bbb-project' || !json.model) {
+    throw new Error('not a BlockBenchBlock project file');
+  }
+  return {
+    model: normalizeModel(json.model),
+    textureDataUrl: typeof json.texture === 'string' ? json.texture : null,
+    packVersion: json.pack_version ?? 1,
+  };
+}
+
 // ------------------------------------------------------------- add-on packing --
 // Complete .mcaddon assembly: a stored-ZIP writer (zero dependencies, like
 // the Rust side), a stored-Deflate PNG encoder for placeholder textures,

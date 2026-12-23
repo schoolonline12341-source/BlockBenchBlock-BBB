@@ -4,7 +4,7 @@ import {
   FACES, PRESETS, presetNames, makeCube, makeBone, validateModel, exportGeometry,
   exportSnippets, importGeometry, collectFaces, computeBounds, modelSummary,
   projectPoint, resolveFaceUv, defaultFaceUvSize, renderPixels, FACE_TINTS, shadeForFace,
-  buildAddon,
+  buildAddon, makeProject, importProject, normalizeModel,
 } from './core.js';
 
 // ------------------------------------------------------------- token/API ---
@@ -32,6 +32,17 @@ const state = {
 };
 
 const $ = (s) => document.querySelector(s);
+
+const AUTOSAVE_KEY = 'bbb.autosave.v1';
+try {
+  const rawSave = localStorage.getItem(AUTOSAVE_KEY);
+  if (rawSave) {
+    const p = importProject(JSON.parse(rawSave));
+    state.model = p.model;
+    state.packVersion = p.packVersion || 1;
+    state._autosaveRestored = true;
+  }
+} catch { /* no usable autosave; start from the default preset */ }
 const canvas = $('#gl');
 const ctx = canvas.getContext('2d');
 
@@ -84,6 +95,7 @@ function commitPending() {
     if (undoStack.length > 100) undoStack.shift();
     redoStack = [];
     committedSnapshot = cur;
+    scheduleAutosave();
   }
   pendingBefore = null;
   updateUndoRedoButtons();
@@ -119,6 +131,18 @@ function updateUndoRedoButtons() {
   if (u) u.disabled = !undoStack.length && !pendingBefore;
   if (r) r.disabled = !redoStack.length;
 }
+
+let autosaveTimer = null;
+function saveAutosaveNow() {
+  try {
+    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(makeProject(state.model, { packVersion: state.packVersion || 1 })));
+  } catch { /* quota/unavailable: autosave is best-effort */ }
+}
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(saveAutosaveNow, 400);
+}
+window.addEventListener('beforeunload', () => { commitPending(); saveAutosaveNow(); });
 
 // -------------------------------------------------------------- selection --
 function selectedCube() {
@@ -970,6 +994,7 @@ function buildNewMenu() {
     const b = document.createElement('button');
     b.textContent = labels[name] || name;
     b.onclick = () => {
+      try { localStorage.removeItem(AUTOSAVE_KEY); } catch {}
       state.model = PRESETS[name]();
       state.selection = null;
       closeMenus();
@@ -1025,6 +1050,18 @@ async function doExport(kind) {
       state.packVersion = (state.packVersion || 1) + 1;
       download(`${shortName()}.mcaddon`, new Blob([bytes], { type: 'application/octet-stream' }));
       toast(`Exported ${shortName()}.mcaddon — double-click to import both packs`);
+    } else if (kind === 'project') {
+      const opts = { packVersion: state.packVersion || 1 };
+      if (state.textureRgba) {
+        try {
+          const c = document.createElement('canvas');
+          c.width = state.textureRgba.width; c.height = state.textureRgba.height;
+          c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(state.textureRgba.data), c.width, c.height), 0, 0);
+          opts.textureDataUrl = c.toDataURL('image/png');
+        } catch { /* texture not exportable (tainted); project saves without it */ }
+      }
+      download(`${shortName()}.bbb.json`, JSON.stringify(makeProject(model, opts), null, 2) + '\n');
+      toast('Exported project file (model + texture + block properties)');
     } else if (kind === 'recipe') {
       const recipe = exportSnippets(model).recipe;
       if (!recipe) { toast('Enable the recipe in the Block panel first.', true); return; }
@@ -1087,14 +1124,41 @@ $('#btn-validate').onclick = async () => {
 
 // ------------------------------------------------------------------ import --
 $('#btn-import').onclick = () => $('#file-import').click();
+$('#btn-project').onclick = () => $('#file-project').click();
+$('#file-project').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (f) {
+    try { await openProjectObject(JSON.parse(await f.text())); }
+    catch (err) { toast(`Open failed: ${err.message}`, true); }
+  }
+  e.target.value = '';
+});
 $('#file-import').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   if (f) await importFile(f);
   e.target.value = '';
 });
+async function openProjectObject(json) {
+  const p = importProject(json);
+  state.model = p.model;
+  state.packVersion = p.packVersion || 1;
+  state.selection = null;
+  if (p.textureDataUrl) {
+    try { await loadTextureFromUrl(p.textureDataUrl, 'project texture'); }
+    catch { toast('Project opened, but its stored texture failed to load', true); }
+  } else {
+    state.textureImg = null; state.textureRgba = null;
+    const pv = $('#texture-img'); if (pv) pv.hidden = true;
+    const tn = $('#texture-none'); if (tn) tn.hidden = false;
+  }
+  renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
+  toast(`Opened project ${state.model.identifier}`);
+}
+
 async function importFile(file) {
   try {
     const json = JSON.parse(await file.text());
+    if (json && json.app === 'bbb-project') { await openProjectObject(json); return; }
     state.model = importGeometry(json);
     state.selection = null;
     renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
@@ -1198,6 +1262,7 @@ runValidation();
 initServerStatus();
 draw();
 updateUndoRedoButtons();
+if (state._autosaveRestored) toast('Restored your autosaved project — choose a New preset to start fresh.');
 // Best-effort bundled texture so the showcase crate looks right immediately.
 loadTextureFromUrl('examples/textures/crate.png', 'bundled crate', false)
   .catch(() => loadTextureFromUrl('examples/textures/stone.png', 'bundled stone', false).catch(() => {}));
