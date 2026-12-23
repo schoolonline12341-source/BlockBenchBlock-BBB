@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlockBenchBlock — Bedrock Block Editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 7l9 5 9-5M12 12v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    <div class="brand-text">
+      <strong>BlockBenchBlock</strong>
+      <span>Bedrock Block workspace</span>
+    </div>
+  </div>
+
+  <nav class="menu">
+    <div class="menu-group">
+      <button class="menu-btn" id="btn-new" aria-haspopup="true">New ▾</button>
+      <div class="dropdown" id="menu-new" hidden></div>
+    </div>
+    <button class="menu-btn" id="btn-import">Import .geo.json</button>
+    <input type="file" id="file-import" accept=".json,application/json" hidden>
+    <div class="menu-group">
+      <button class="menu-btn primary" id="btn-export" aria-haspopup="true">Export ▾</button>
+      <div class="dropdown" id="menu-export" hidden>
+        <button data-export="geometry">Geometry (.geo.json)</button>
+        <button data-export="blocks">blocks.json entry</button>
+        <button data-export="blockdef">Block definition (1.21.50+)</button>
+        <button data-export="lang">Language entry (.lang)</button>
+        <button data-export="png">Preview PNG (server render)</button>
+        <button data-export="copy">Copy geometry JSON</button>
+      </div>
+    </div>
+    <button class="menu-btn" id="btn-validate">Validate</button>
+  </nav>
+
+  <div class="topbar-right">
+    <span id="server-status" class="server-status" title="Headless server API">● server…</span>
+    <button class="menu-btn" id="btn-theme" title="Toggle theme">☀/☾</button>
+  </div>
+</header>
+
+<main id="workspace">
+  <!-- Left: outliner -->
+  <aside id="outliner" class="panel">
+    <div class="panel-head">
+      <h2>Outliner</h2>
+      <div class="head-actions">
+        <button id="btn-add-cube" title="Add cube to selected bone">+ Cube</button>
+        <button id="btn-add-bone" title="Add bone">+ Bone</button>
+      </div>
+    </div>
+    <div id="outliner-tree" class="tree"></div>
+    <div class="panel-head sub">
+      <h2>Model</h2>
+    </div>
+    <div class="props" id="model-props"></div>
+  </aside>
+
+  <!-- Center: viewport -->
+  <section id="viewport-wrap" class="panel">
+    <div class="viewport-toolbar">
+      <div class="tool-group" role="group" aria-label="View tools">
+        <button id="tool-orbit" class="tool active" title="Orbit: drag empty space">🧭 Orbit</button>
+        <button id="tool-move" class="tool active" title="Move cubes: drag a cube (Alt = vertical)">✋ Move</button>
+        <button id="tool-grid" class="tool active" title="Toggle grid">▦ Grid</button>
+        <button id="tool-wire" class="tool" title="Toggle wireframe">◩ Wireframe</button>
+        <button id="tool-texture" class="tool active" title="Toggle texture">🖼 Texture</button>
+        <button id="tool-reset-view" class="tool" title="Reset camera">⌂ View</button>
+      </div>
+      <span class="hint">Drag empty space to orbit · drag a cube to move · wheel to zoom · Del removes · Ctrl+D duplicates</span>
+    </div>
+    <div id="viewport">
+      <canvas id="gl"></canvas>
+      <div class="axis-legend" aria-hidden="true">
+        <span class="ax-x">X</span><span class="ax-y">Y</span><span class="ax-z">Z</span>
+      </div>
+      <div id="drop-hint" hidden>Drop a .geo.json model or a texture PNG</div>
+    </div>
+    <div id="statusbar">
+      <span id="status-model">—</span>
+      <span id="status-issues">—</span>
+      <span id="status-sel">Nothing selected</span>
+    </div>
+  </section>
+
+  <!-- Right: properties -->
+  <aside id="inspector" class="panel">
+    <div class="panel-head">
+      <h2 id="inspector-title">Elements</h2>
+      <div class="head-actions">
+        <button id="btn-duplicate" title="Duplicate selection (Ctrl+D)">⧉</button>
+        <button id="btn-delete" title="Delete selection (Del)">🗑</button>
+      </div>
+    </div>
+    <div id="props" class="props"><p class="empty-note">Select a cube or bone in the outliner or viewport.</p></div>
+
+    <div class="panel-head sub"><h2>Texture</h2></div>
+    <div id="texture-panel">
+      <div class="texture-preview checker">
+        <img id="texture-img" alt="Bound block texture" hidden>
+        <span id="texture-none">No texture bound — drop a PNG here or use Upload.</span>
+      </div>
+      <div class="texture-meta" id="texture-meta">texture_width/height are set in Model (left panel).</div>
+      <div class="texture-actions">
+        <button id="btn-texture-upload">Upload texture</button>
+        <input type="file" id="file-texture" accept="image/png,image/*" hidden>
+        <button id="btn-texture-default">Use bundled stone</button>
+        <button id="btn-texture-clear">Clear</button>
+      </div>
+    </div>
+
+    <div class="panel-head sub"><h2>Validation</h2></div>
+    <ul id="issues" class="issues"></ul>
+  </aside>
+</main>
+
+<footer id="bottombar">
+  <span>Headless core: <code>bbb validate|export|render|serve</code> · API on <code>127.0.0.1:8080</code> · Bedrock Block format 1.12.0</span>
+  <span id="bottom-server">server: —</span>
+</footer>
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

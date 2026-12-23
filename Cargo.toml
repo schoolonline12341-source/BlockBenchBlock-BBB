@@ -1,0 +1,16 @@
+[package]
+name = "blockbenchblock"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Headless Blockbench-style editor core for Minecraft Bedrock blocks: CLI, stdio MCP tools and a secured local HTTP server. Standard-library only (no crates.io dependencies)."
+
+[[bin]]
+name = "bbb"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

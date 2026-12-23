@@ -1,0 +1,751 @@
+// BBB core — shared specification for the Bedrock Block model.
+//
+// This module is the single source of truth for model math: cube/face
+// geometry, box & per-face UV resolution, bone hierarchy transforms,
+// validation rules, Bedrock `.geo.json` export/import and the software
+// rasterizer. The Rust binary (src/*.rs, std-only) mirrors these functions
+// exactly so headless renders/exports match the browser editor; the Node
+// tests in tests/core.test.mjs pin the behaviour of this file.
+//
+// Coordinate system (Minecraft Bedrock geometry):
+//   origin = lower corner of a cube, +Y up, 16 units = 1 block.
+//   faces: north=-Z, south=+Z, west=-X, east=+X, up=+Y, down=-Y.
+//   Texture must read correctly when viewed from outside the face
+//   (this follows the Microsoft geometry 1.12.0 schema descriptions).
+
+export const FACES = ['north', 'south', 'east', 'west', 'up', 'down'];
+
+// Base tints used when no texture is bound (also the multiplier hints used
+// for shading when a texture is present is handled by lighting below).
+export const FACE_TINTS = {
+  north: [178, 184, 196],
+  south: [196, 200, 210],
+  east: [150, 156, 170],
+  west: [163, 168, 182],
+  up: [222, 226, 233],
+  down: [110, 114, 126],
+};
+
+export function v3(x = 0, y = 0, z = 0) { return [x, y, z]; }
+export function cloneVec(a) { return Array.from(a); }
+
+const D2R = Math.PI / 180;
+// Rotation order: X first, then Y, then Z (v' = Rz * Ry * Rx * v).
+export function rotateVec(v, rot) {
+  let [x, y, z] = v;
+  const rx = (rot[0] || 0) * D2R, ry = (rot[1] || 0) * D2R, rz = (rot[2] || 0) * D2R;
+  let c = Math.cos(rx), s = Math.sin(rx);
+  [y, z] = [y * c - z * s, y * s + z * c];
+  c = Math.cos(ry); s = Math.sin(ry);
+  [x, z] = [x * c + z * s, -x * s + z * c];
+  c = Math.cos(rz); s = Math.sin(rz);
+  [x, y] = [x * c - y * s, x * s + y * c];
+  return [x, y, z];
+}
+
+export function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+export function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+
+// ---------------------------------------------------------------- model ---
+
+let cubeSeq = 0;
+export function makeCube(over = {}) {
+  cubeSeq += 1;
+  return {
+    name: over.name || `cube${cubeSeq}`,
+    origin: cloneVec(over.origin || [0, 0, 0]),
+    size: cloneVec(over.size || [16, 16, 16]),
+    pivot: over.pivot ? cloneVec(over.pivot) : null,
+    rotation: cloneVec(over.rotation || [0, 0, 0]),
+    inflate: over.inflate || 0,
+    mirror: !!over.mirror,
+    uv_mode: over.uv_mode || 'box',
+    uv: cloneVec(over.uv || [0, 0]),
+    faces: over.faces || null, // per-face: {north:{uv:[x,y],uv_size:[w,h]|null}, ...}
+    visible: over.visible !== false,
+  };
+}
+
+export function makeBone(over = {}) {
+  return {
+    name: over.name || 'bb_main',
+    parent: over.parent || null,
+    pivot: cloneVec(over.pivot || [0, 0, 0]),
+    rotation: cloneVec(over.rotation || [0, 0, 0]),
+    cubes: over.cubes || [],
+    visible: over.visible !== false,
+  };
+}
+
+export function makeModel(over = {}) {
+  return {
+    format_version: over.format_version || '1.12.0',
+    identifier: over.identifier || 'geometry.custom_block',
+    texture_width: over.texture_width || 16,
+    texture_height: over.texture_height || 16,
+    visible_bounds_width: over.visible_bounds_width ?? 2,
+    visible_bounds_height: over.visible_bounds_height ?? 2,
+    visible_bounds_offset: cloneVec(over.visible_bounds_offset || [0, 0, 0]),
+    bones: Array.isArray(over.bones) ? over.bones : [makeBone({ cubes: [makeCube()] })],
+  };
+}
+
+// Helper: cube whose every face maps the whole texture (a 16x16-friendly
+// per-face mapping with default uv_sizes).
+function fullFaceCube(over) {
+  const cube = makeCube({ ...over, uv_mode: 'per-face' });
+  cube.faces = {};
+  for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null };
+  return cube;
+}
+
+// Editor presets. Each returns a fresh model (safe to mutate).
+export const PRESETS = {
+  full() {
+    return makeModel({
+      identifier: 'geometry.full_block',
+      bones: [makeBone({ cubes: [fullFaceCube({ name: 'cube', origin: [0, 0, 0], size: [16, 16, 16] })] })],
+    });
+  },
+  slab() {
+    return makeModel({
+      identifier: 'geometry.slab_block',
+      bones: [makeBone({ cubes: [fullFaceCube({ name: 'slab', origin: [0, 0, 0], size: [16, 8, 16] })] })],
+    });
+  },
+  pillar() {
+    return makeModel({
+      identifier: 'geometry.pillar_block',
+      texture_width: 16, texture_height: 16,
+      bones: [makeBone({ cubes: [
+        fullFaceCube({ name: 'shaft', origin: [2, 2, 2], size: [12, 12, 12] }),
+        fullFaceCube({ name: 'cap_top', origin: [0, 14, 0], size: [16, 2, 16] }),
+        fullFaceCube({ name: 'cap_bottom', origin: [0, 0, 0], size: [16, 2, 16] }),
+      ] })],
+    });
+  },
+  stairs() {
+    return makeModel({
+      identifier: 'geometry.stairs_block',
+      bones: [makeBone({ cubes: [
+        fullFaceCube({ name: 'step_low', origin: [0, 0, 0], size: [16, 6, 16] }),
+        fullFaceCube({ name: 'step_mid', origin: [0, 6, 4], size: [16, 6, 12] }),
+        fullFaceCube({ name: 'step_high', origin: [0, 12, 8], size: [16, 4, 8] }),
+      ] })],
+    });
+  },
+  crate() {
+    // Showcase: box-UV body, corner posts, a per-face-UV lid and a rotated
+    // handle cube rotating about an explicit pivot.
+    return makeModel({
+      identifier: 'geometry.crate_block',
+      texture_width: 64, texture_height: 64,
+      bones: [makeBone({ cubes: [
+        makeCube({ name: 'body', origin: [1, 1, 1], size: [14, 14, 14], uv: [0, 0] }),
+        makeCube({ name: 'post_a', origin: [0, 0, 0], size: [3, 16, 3], uv: [32, 0] }),
+        makeCube({ name: 'post_b', origin: [13, 0, 0], size: [3, 16, 3], uv: [32, 0] }),
+        makeCube({ name: 'post_c', origin: [0, 0, 13], size: [3, 16, 3], uv: [32, 0] }),
+        makeCube({ name: 'post_d', origin: [13, 0, 13], size: [3, 16, 3], uv: [32, 0] }),
+        makeCube({
+          name: 'lid', origin: [0, 15, 0], size: [16, 1, 16], uv_mode: 'per-face',
+          faces: {
+            north: { uv: [0, 32], uv_size: [16, 1] }, south: { uv: [0, 33], uv_size: [16, 1] },
+            east: { uv: [16, 32], uv_size: [16, 1] }, west: { uv: [16, 33], uv_size: [16, 1] },
+            up: { uv: [32, 32], uv_size: [16, 16] }, down: { uv: [48, 32], uv_size: [16, 16] },
+          },
+        }),
+        makeCube({
+          name: 'handle', origin: [5.5, 15, 7], size: [5, 1.5, 2],
+          pivot: [8, 15.5, 8], rotation: [0, 0, 45], uv: [0, 48],
+        }),
+      ] })],
+    });
+  },
+  cross() {
+    // Two thin crossed plates (plant-like block). Thin cubes with per-face
+    // picture on north/south/east/west.
+    const plate = (name, origin, size) => makeCube({
+      name, origin, size, uv_mode: 'per-face',
+      faces: {
+        north: { uv: [0, 0], uv_size: [16, 16] }, south: { uv: [0, 0], uv_size: [16, 16] },
+        east: { uv: [0, 0], uv_size: [16, 16] }, west: { uv: [0, 0], uv_size: [16, 16] },
+      },
+    });
+    return makeModel({
+      identifier: 'geometry.cross_block',
+      bones: [makeBone({ cubes: [
+        plate('plate_x', [7.5, 0, 0], [1, 16, 16]),
+        plate('plate_z', [0, 0, 7.5], [16, 16, 1]),
+      ] })],
+    });
+  },
+};
+
+export function presetNames() { return Object.keys(PRESETS); }
+
+// ------------------------------------------------------------- UV maths ---
+
+// Default uv_size (texels) for a face of a cube of the given size.
+export function defaultFaceUvSize(size, face) {
+  const [w, h, d] = size;
+  if (face === 'north' || face === 'south') return [w, h];
+  if (face === 'east' || face === 'west') return [d, h];
+  return [w, d]; // up / down
+}
+
+// Classic Minecraft box-UV unfolding rects for a cube of `size` at box-UV
+// offset `uv`. Layout rows: [up | down] on top, [west|north|east|south].
+export function boxUvRects(size, uv) {
+  const [w, h, d] = size;
+  const [x, y] = uv;
+  return {
+    up:    { uv: [x + d, y], uv_size: [w, d] },
+    down:  { uv: [x + d + w, y], uv_size: [w, d] },
+    west:  { uv: [x, y + d], uv_size: [d, h] },
+    north: { uv: [x + d, y + d], uv_size: [w, h] },
+    east:  { uv: [x + d + w, y + d], uv_size: [d, h] },
+    south: { uv: [x + 2 * d + w, y + d], uv_size: [w, h] },
+  };
+}
+
+// Resolve the effective UV rect (texels) for one face of a cube.
+// Returns null when per-face mode omits the face (face is not drawn).
+export function resolveFaceUv(cube, face) {
+  if (cube.uv_mode === 'per-face') {
+    const f = cube.faces && cube.faces[face];
+    if (!f) return null;
+    const uv_size = f.uv_size ? cloneVec(f.uv_size) : defaultFaceUvSize(cube.size, face);
+    return { uv: cloneVec(f.uv || [0, 0]), uv_size };
+  }
+  return boxUvRects(cube.size, cube.uv || [0, 0])[face];
+}
+
+// Axis-aligned face corners (before any rotation/inflate application by the
+// caller via effectiveOrigin/effectiveSize), ordered P00,P10,P11,P01 so that
+// (u,v) = (0,0),(1,0),(1,1),(0,1) reads correctly from outside the face.
+export function faceCorners(origin, size, face) {
+  const [ox, oy, oz] = origin;
+  const [w, h, d] = size;
+  const x1 = ox + w, y1 = oy + h, z1 = oz + d;
+  switch (face) {
+    case 'north': return [[x1, y1, oz], [ox, y1, oz], [ox, oy, oz], [x1, oy, oz]];
+    case 'south': return [[ox, y1, z1], [x1, y1, z1], [x1, oy, z1], [ox, oy, z1]];
+    case 'east':  return [[x1, y1, z1], [x1, y1, oz], [x1, oy, oz], [x1, oy, z1]];
+    case 'west':  return [[ox, y1, oz], [ox, y1, z1], [ox, oy, z1], [ox, oy, oz]];
+    case 'up':    return [[ox, y1, z1], [x1, y1, z1], [x1, y1, oz], [ox, y1, oz]];
+    case 'down':  return [[x1, oy, z1], [ox, oy, z1], [ox, oy, oz], [x1, oy, oz]];
+    default: return [];
+  }
+}
+
+export function effectiveOrigin(cube) {
+  const i = cube.inflate || 0;
+  return [cube.origin[0] - i, cube.origin[1] - i, cube.origin[2] - i];
+}
+export function effectiveSize(cube) {
+  const i = cube.inflate || 0;
+  return [cube.size[0] + 2 * i, cube.size[1] + 2 * i, cube.size[2] + 2 * i];
+}
+
+// ---------------------------------------------------------------- bones ---
+
+export function boneMap(model) {
+  const m = new Map();
+  for (const b of model.bones) m.set(b.name, b);
+  return m;
+}
+
+// World transform of a point through a bone + ancestor chain.
+export function boneChain(model, boneName, point) {
+  const byName = boneMap(model);
+  const chain = [];
+  let cur = byName.get(boneName);
+  const guard = new Set();
+  while (cur && !guard.has(cur.name)) {
+    guard.add(cur.name);
+    chain.unshift(cur);
+    cur = cur.parent ? byName.get(cur.parent) : null;
+  }
+  let p = point;
+  for (const b of chain) {
+    const rot = b.rotation || [0, 0, 0];
+    if (rot[0] || rot[1] || rot[2]) {
+      p = add(b.pivot || [0, 0, 0], rotateVec(sub(p, b.pivot || [0, 0, 0]), rot));
+    }
+  }
+  return p;
+}
+
+// Transform a cube-local point to model space (cube rotation, then bones).
+export function cubePoint(model, bone, cube, p) {
+  let q = p;
+  const rot = cube.rotation || [0, 0, 0];
+  if (rot[0] || rot[1] || rot[2]) {
+    const pivot = cube.pivot || [
+      cube.origin[0] + cube.size[0] / 2,
+      cube.origin[1] + cube.size[1] / 2,
+      cube.origin[2] + cube.size[2] / 2,
+    ];
+    q = add(pivot, rotateVec(sub(q, pivot), rot));
+  }
+  return boneChain(model, bone.name, q);
+}
+
+// All renderable faces with world-space corners + resolved UV rects.
+export function collectFaces(model) {
+  const out = [];
+  for (const bone of model.bones) {
+    if (bone.visible === false) continue;
+    for (const cube of bone.cubes || []) {
+      if (cube.visible === false) continue;
+      const eo = effectiveOrigin(cube);
+      const es = effectiveSize(cube);
+      for (const face of FACES) {
+        const uv = resolveFaceUv(cube, face);
+        if (!uv) continue;
+        const corners = faceCorners(eo, es, face).map((p) => cubePoint(model, bone, cube, p));
+        out.push({ bone: bone.name, cube: cube.name, face, corners, uvRect: uv });
+      }
+    }
+  }
+  return out;
+}
+
+export function computeBounds(model) {
+  let min = [Infinity, Infinity, Infinity];
+  let max = [-Infinity, -Infinity, -Infinity];
+  let found = false;
+  for (const bone of model.bones) {
+    for (const cube of bone.cubes || []) {
+      const eo = effectiveOrigin(cube);
+      const es = effectiveSize(cube);
+      for (const face of FACES) {
+        for (const p of faceCorners(eo, es, face)) {
+          const q = cubePoint(model, bone, cube, p);
+          found = true;
+          for (let i = 0; i < 3; i++) {
+            if (q[i] < min[i]) min[i] = q[i];
+            if (q[i] > max[i]) max[i] = q[i];
+          }
+        }
+      }
+    }
+  }
+  return found ? { min, max } : null;
+}
+
+export function modelSummary(model) {
+  let cubes = 0, faces = 0;
+  for (const b of model.bones) {
+    cubes += (b.cubes || []).length;
+  }
+  faces = collectFaces(model).length;
+  return {
+    identifier: model.identifier,
+    bones: model.bones.length,
+    cubes,
+    faces,
+    texture_width: model.texture_width,
+    texture_height: model.texture_height,
+    bounds: computeBounds(model),
+  };
+}
+
+// ------------------------------------------------------------ validation ---
+
+const IDENT_RE = /^geometry\.[a-z0-9_.\-]+$/;
+
+function isFiniteVec(v, n) {
+  return Array.isArray(v) && v.length >= n && v.slice(0, n).every((x) => typeof x === 'number' && Number.isFinite(x));
+}
+
+export function validateModel(model) {
+  const issues = [];
+  const err = (code, message, path) => issues.push({ level: 'error', code, message, path });
+  const warn = (code, message, path) => issues.push({ level: 'warning', code, message, path });
+
+  if (!model || typeof model !== 'object') {
+    err('BBB000', 'model is not an object', '$');
+    return issues;
+  }
+  if (!model.identifier || !IDENT_RE.test(model.identifier)) {
+    err('BBB001', `identifier "${model.identifier || ''}" must look like "geometry.<name>" (lowercase letters, digits, _ . -)`, '$.identifier');
+  }
+  if (!['1.12.0', '1.14.0', '1.16.0'].includes(model.format_version)) {
+    warn('BBB002', `format_version "${model.format_version}" is not a known Bedrock geometry version (1.12.0 recommended for blocks)`, '$.format_version');
+  }
+  const texW = model.texture_width, texH = model.texture_height;
+  if (!(texW > 0) || !(texH > 0)) {
+    err('BBB003', 'texture_width/texture_height must be positive', '$.texture_width');
+  }
+  if (!Array.isArray(model.bones) || model.bones.length === 0) {
+    err('BBB004', 'geometry has no bones', '$.bones');
+    return issues;
+  }
+
+  const names = new Set();
+  let totalCubes = 0;
+  model.bones.forEach((bone, bi) => {
+    const bp = `$.bones[${bi}]`;
+    if (!bone.name) err('BBB005', 'bone is missing a name', `${bp}.name`);
+    else if (names.has(bone.name)) err('BBB006', `duplicate bone name "${bone.name}"`, `${bp}.name`);
+    names.add(bone.name);
+    if (bone.parent != null && bone.parent === bone.name) {
+      err('BBB007', `bone "${bone.name}" is its own parent`, `${bp}.parent`);
+    }
+    if (!isFiniteVec(bone.pivot || [0, 0, 0], 3)) err('BBB008', `bone "${bone.name}" pivot must be [x,y,z] numbers`, `${bp}.pivot`);
+    (bone.cubes || []).forEach((cube, ci) => {
+      totalCubes += 1;
+      const cp = `${bp}.cubes[${ci}]`;
+      if (!isFiniteVec(cube.origin, 3) || !isFiniteVec(cube.size, 3)) {
+        err('BBB010', `cube "${cube.name}" origin/size must be [x,y,z] numbers`, cp);
+        return;
+      }
+      if (cube.size.some((s) => !(s > 0))) {
+        err('BBB011', `cube "${cube.name}" size must be > 0 on every axis (got ${cube.size.join(', ')})`, `${cp}.size`);
+      }
+      const rot = cube.rotation || [0, 0, 0];
+      if (!isFiniteVec(rot, 3)) err('BBB012', `cube "${cube.name}" rotation must be [x,y,z] degrees`, `${cp}.rotation`);
+      else if (rot.some((r) => Math.abs(r) > 45)) {
+        warn('BBB013', `cube "${cube.name}" rotation exceeds 45° on an axis; Bedrock may cull faces unexpectedly`, `${cp}.rotation`);
+      }
+      for (const face of FACES) {
+        const r = resolveFaceUv(cube, face);
+        if (!r) {
+          if (cube.uv_mode === 'per-face') warn('BBB014', `cube "${cube.name}" omits face "${face}"; it will not be drawn`, `${cp}.uv.${face}`);
+          continue;
+        }
+        if (r.uv_size[0] === 0 || r.uv_size[1] === 0) {
+          err('BBB015', `cube "${cube.name}" face "${face}" uv_size must not be zero`, `${cp}.uv.${face}`);
+        }
+        if (texW > 0 && texH > 0) {
+          const u1 = Math.min(r.uv[0], r.uv[0] + r.uv_size[0]);
+          const u2 = Math.max(r.uv[0], r.uv[0] + r.uv_size[0]);
+          const v1 = Math.min(r.uv[1], r.uv[1] + r.uv_size[1]);
+          const v2 = Math.max(r.uv[1], r.uv[1] + r.uv_size[1]);
+          if (u1 < 0 || v1 < 0 || u2 > texW || v2 > texH) {
+            warn('BBB016', `cube "${cube.name}" face "${face}" UV [${r.uv}] size ${r.uv_size} exceeds texture ${texW}x${texH}`, `${cp}.uv.${face}`);
+          }
+        }
+      }
+    });
+  });
+
+  // Parent references / cycles.
+  const byName = boneMap(model);
+  for (const bone of model.bones) {
+    if (bone.parent != null && !byName.has(bone.parent)) {
+      err('BBB017', `bone "${bone.name}" parent "${bone.parent}" does not exist`, `$.bones.${bone.name}.parent`);
+    }
+  }
+  for (const bone of model.bones) {
+    const seen = new Set([bone.name]);
+    let cur = bone.parent ? byName.get(bone.parent) : null;
+    while (cur) {
+      if (seen.has(cur.name)) { err('BBB018', `bone parent cycle involving "${bone.name}"`, '$.bones'); break; }
+      seen.add(cur.name);
+      cur = cur.parent ? byName.get(cur.parent) : null;
+    }
+    if ((bone.cubes || []).length === 0) {
+      const hasChild = model.bones.some((b) => b.parent === bone.name);
+      if (!hasChild) warn('BBB019', `bone "${bone.name}" has no cubes and no children`, `$.bones.${bone.name}`);
+    }
+  }
+
+  if (totalCubes === 0) err('BBB020', 'geometry has no cubes', '$.bones');
+
+  const bounds = computeBounds(model);
+  if (bounds) {
+    const { min, max } = bounds;
+    if (min.some((v) => v < -16) || max.some((v, i) => v > (i === 1 ? 32 : 32))) {
+      warn('BBB021', `model bounds [${min.map((v) => +v.toFixed(1))}]..[${max.map((v) => +v.toFixed(1))}] extend well past a single block; parts may be clipped in-game`, '$.bones');
+    }
+    const w = max[0] - min[0], h = max[1] - min[1];
+    const needW = Math.max(w, max[2] - min[2]) / 16;
+    const needH = h / 16;
+    if ((model.visible_bounds_width ?? 0) < needW || (model.visible_bounds_height ?? 0) < needH) {
+      warn('BBB022', `visible_bounds ${model.visible_bounds_width}x${model.visible_bounds_height} may clip the model (needs ~${needW.toFixed(2)}x${needH.toFixed(2)})`, '$.visible_bounds');
+    }
+  }
+  return issues;
+}
+
+// ------------------------------------------------------- import / export ---
+
+function numVec(v, fallback) {
+  const n = fallback.length;
+  if (Array.isArray(v)) {
+    return Array.from({ length: n }, (_, i) => (typeof v[i] === 'number' && Number.isFinite(v[i]) ? v[i] : fallback[i] ?? 0));
+  }
+  return cloneVec(fallback);
+}
+
+export function importGeometry(json) {
+  if (!json || typeof json !== 'object') throw new Error('geometry file must be a JSON object');
+  const list = json['minecraft:geometry'];
+  if (!Array.isArray(list) || list.length === 0) throw new Error('no "minecraft:geometry" array found');
+  const g = list[0];
+  const desc = g.description || {};
+  const bones = (g.bones || []).map((b, bi) => {
+    const bone = makeBone({
+      name: b.name || `bone${bi}`,
+      parent: b.parent || null,
+      pivot: numVec(b.pivot, [0, 0, 0]),
+      rotation: numVec(b.rotation, [0, 0, 0]),
+    });
+    bone.cubes = (b.cubes || []).map((c, ci) => {
+      const cube = makeCube({
+        name: `cube${ci + 1}`,
+        origin: numVec(c.origin, [0, 0, 0]),
+        size: numVec(c.size, [1, 1, 1]),
+        pivot: c.pivot ? numVec(c.pivot, [0, 0, 0]) : null,
+        rotation: numVec(c.rotation, [0, 0, 0]),
+        inflate: typeof c.inflate === 'number' ? c.inflate : 0,
+        mirror: !!c.mirror,
+      });
+      if (c.uv && typeof c.uv === 'object' && !Array.isArray(c.uv)) {
+        cube.uv_mode = 'per-face';
+        cube.faces = {};
+        for (const f of FACES) {
+          if (c.uv[f]) {
+            cube.faces[f] = {
+              uv: numVec(c.uv[f].uv, [0, 0]),
+              uv_size: c.uv[f].uv_size ? numVec(c.uv[f].uv_size, defaultFaceUvSize(cube.size, f)) : null,
+            };
+          }
+        }
+      } else if (Array.isArray(c.uv)) {
+        cube.uv = numVec(c.uv, [0, 0]).slice(0, 2);
+      }
+      return cube;
+    });
+    return bone;
+  });
+  return makeModel({
+    format_version: json.format_version || '1.12.0',
+    identifier: desc.identifier || 'geometry.custom_block',
+    texture_width: desc.texture_width || 16,
+    texture_height: desc.texture_height || 16,
+    visible_bounds_width: desc.visible_bounds_width ?? 2,
+    visible_bounds_height: desc.visible_bounds_height ?? 2,
+    visible_bounds_offset: numVec(desc.visible_bounds_offset, [0, 0, 0]),
+    bones,
+  });
+}
+
+function cleanNum(n) {
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n * 10000) / 10000;
+  return Object.is(r, -0) ? 0 : r;
+}
+const cleanVec = (v) => v.map(cleanNum);
+
+export function exportGeometry(model, formatVersion) {
+  const bones = model.bones.map((b) => {
+    const bone = { name: b.name };
+    if (b.parent) bone.parent = b.parent;
+    bone.pivot = cleanVec(b.pivot || [0, 0, 0]);
+    const rot = cleanVec(b.rotation || [0, 0, 0]);
+    if (rot.some((v) => v !== 0)) bone.rotation = rot;
+    bone.cubes = (b.cubes || []).map((c) => {
+      const cube = {
+        origin: cleanVec(c.origin),
+        size: cleanVec(c.size),
+      };
+      const crot = cleanVec(c.rotation || [0, 0, 0]);
+      if (crot.some((v) => v !== 0)) {
+        cube.pivot = cleanVec(c.pivot || [
+          c.origin[0] + c.size[0] / 2, c.origin[1] + c.size[1] / 2, c.origin[2] + c.size[2] / 2,
+        ]);
+        cube.rotation = crot;
+      }
+      if (c.inflate) cube.inflate = cleanNum(c.inflate);
+      if (c.mirror) cube.mirror = true;
+      if (c.uv_mode === 'per-face' && c.faces) {
+        const uv = {};
+        for (const f of FACES) {
+          if (c.faces[f]) {
+            uv[f] = { uv: cleanVec(c.faces[f].uv || [0, 0]) };
+            if (c.faces[f].uv_size) uv[f].uv_size = cleanVec(c.faces[f].uv_size);
+          }
+        }
+        cube.uv = uv;
+      } else {
+        cube.uv = cleanVec((c.uv || [0, 0]).slice(0, 2));
+      }
+      return cube;
+    });
+    return bone;
+  });
+  return {
+    format_version: formatVersion || model.format_version || '1.12.0',
+    'minecraft:geometry': [{
+      description: {
+        identifier: model.identifier,
+        texture_width: model.texture_width,
+        texture_height: model.texture_height,
+        visible_bounds_width: model.visible_bounds_width ?? 2,
+        visible_bounds_height: model.visible_bounds_height ?? 2,
+        visible_bounds_offset: cleanVec(model.visible_bounds_offset || [0, 0, 0]),
+      },
+      bones,
+    }],
+  };
+}
+
+// RP-side snippets: legacy blocks.json entry + modern (1.21.50+) block
+// definition referencing the geometry identifier.
+export function exportSnippets(model, opts = {}) {
+  const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
+  const textureName = opts.texture || short;
+  const sound = opts.sound || 'stone';
+  return {
+    blocks_json_entry: {
+      [short]: { textures: textureName, sound },
+    },
+    block_definition: {
+      'format_version': '1.21.50',
+      'minecraft:block': {
+        description: { identifier: `minecraft:${short}` },
+        components: {
+          'minecraft:geometry': { identifier: model.identifier },
+          'minecraft:material_instances': {
+            '*': { texture: textureName, render_method: 'opaque' },
+          },
+          'minecraft:collision_box': { origin: [-8, 0, -8], size: [16, 16, 16] },
+        },
+      },
+    },
+    lang_entry: `tile.${short}.name=${(opts.displayName || short)}`,
+  };
+}
+
+// ------------------------------------------------------------- rendering ---
+
+// Orbit projection shared by canvas UI, Node tests and the Rust rasterizer.
+// yaw/pitch in degrees. Returns screen-space point + depth (larger = closer).
+export function projectPoint(p, yawDeg, pitchDeg, scale, cx, cy) {
+  const yaw = yawDeg * D2R, pitch = pitchDeg * D2R;
+  const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+  const x1 = p[0] * cyaw + p[2] * syaw;
+  const z1 = -p[0] * syaw + p[2] * cyaw;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const y2 = p[1] * cp - z1 * sp;
+  const z2 = p[1] * sp + z1 * cp;
+  return { x: cx + x1 * scale, y: cy - y2 * scale, depth: z2 };
+}
+
+function faceNormal(corners) {
+  const a = sub(corners[1], corners[0]);
+  const b = sub(corners[3], corners[0]);
+  let n = [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const len = Math.hypot(n[0], n[1], n[2]) || 1;
+  return [n[0] / len, n[1] / len, n[2] / len];
+}
+
+const LIGHT_DIR = [-0.45, 0.85, 0.55]; // normalized-ish sun direction
+
+export function shadeForFace(corners) {
+  const n = faceNormal(corners);
+  const len = Math.hypot(...LIGHT_DIR);
+  const d = (n[0] * LIGHT_DIR[0] + n[1] * LIGHT_DIR[1] + n[2] * LIGHT_DIR[2]) / len;
+  return Math.min(1, Math.max(0.42, 0.55 + 0.5 * d));
+}
+
+function sampleTexel(texture, u, v) {
+  // u,v in texel space; nearest-neighbour with clamp.
+  const x = Math.min(texture.width - 1, Math.max(0, Math.floor(u)));
+  const y = Math.min(texture.height - 1, Math.max(0, Math.floor(v)));
+  const i = (y * texture.width + x) * 4;
+  return [texture.data[i], texture.data[i + 1], texture.data[i + 2], texture.data[i + 3]];
+}
+
+// Pure-software orthographic rasterizer (RGBA buffer out). Mirrors
+// src/render.rs in the Rust binary so `bbb render` matches this output.
+export function renderPixels(model, texture, opts = {}) {
+  const size = opts.size || 256;
+  const yaw = opts.yaw ?? 45;
+  const pitch = opts.pitch ?? 35.264;
+  const bg = opts.background || [0, 0, 0, 0];
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    data[i * 4] = bg[0]; data[i * 4 + 1] = bg[1]; data[i * 4 + 2] = bg[2]; data[i * 4 + 3] = bg[3];
+  }
+  const bounds = computeBounds(model);
+  if (!bounds) return { width: size, height: size, data };
+  const center = [
+    (bounds.min[0] + bounds.max[0]) / 2,
+    (bounds.min[1] + bounds.max[1]) / 2,
+    (bounds.min[2] + bounds.max[2]) / 2,
+  ];
+  const span = Math.max(
+    bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2], 1,
+  );
+  const scale = (size * 0.82) / span;
+  const cx = size / 2, cy = size / 2;
+
+  const faces = collectFaces(model).map((f) => {
+    const pts = f.corners.map((p) => projectPoint(sub(p, center), yaw, pitch, scale, cx, cy));
+    const depth = pts.reduce((s, p) => s + p.depth, 0) / pts.length;
+    return { ...f, pts, depth, shade: shadeForFace(f.corners) };
+  }).sort((a, b) => a.depth - b.depth); // far first
+
+  const edge = (ax, ay, bx, by, px, py) => (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+  const fillTri = (triPts, triUv, face) => {
+    const [p0, p1, p2] = triPts;
+    const minX = Math.max(0, Math.floor(Math.min(p0.x, p1.x, p2.x)));
+    const maxX = Math.min(size - 1, Math.ceil(Math.max(p0.x, p1.x, p2.x)));
+    const minY = Math.max(0, Math.floor(Math.min(p0.y, p1.y, p2.y)));
+    const maxY = Math.min(size - 1, Math.ceil(Math.max(p0.y, p1.y, p2.y)));
+    const area = edge(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+    if (area === 0) return;
+    const tint = FACE_TINTS[face.face];
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        const cxp = px + 0.5, cyp = py + 0.5;
+        const w0 = edge(p1.x, p1.y, p2.x, p2.y, cxp, cyp) / area;
+        const w1 = edge(p2.x, p2.y, p0.x, p0.y, cxp, cyp) / area;
+        const w2 = 1 - w0 - w1;
+        if (w0 < -0.001 || w1 < -0.001 || w2 < -0.001) continue;
+        const u = w0 * triUv[0][0] + w1 * triUv[1][0] + w2 * triUv[2][0];
+        const v = w0 * triUv[0][1] + w1 * triUv[1][1] + w2 * triUv[2][1];
+        let r, g, b, a;
+        if (texture) {
+          [r, g, b, a] = sampleTexel(texture, u, v);
+          r = Math.round(r * face.shade); g = Math.round(g * face.shade); b = Math.round(b * face.shade);
+        } else {
+          r = Math.round(tint[0] * face.shade); g = Math.round(tint[1] * face.shade); b = Math.round(tint[2] * face.shade); a = 255;
+        }
+        if (a < 8) continue;
+        const i = (py * size + px) * 4;
+        if (a >= 250 || data[i + 3] === 0) {
+          data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = a;
+        } else {
+          const af = a / 255, bf = 1 - af;
+          data[i] = r * af + data[i] * bf;
+          data[i + 1] = g * af + data[i + 1] * bf;
+          data[i + 2] = b * af + data[i + 2] * bf;
+          data[i + 3] = a + data[i + 3] * bf;
+        }
+      }
+    }
+  };
+
+  for (const f of faces) {
+    // UV corners in texel space following P00,P10,P11,P01
+    const { uv, uv_size } = f.uvRect;
+    const quads = [
+      [uv[0], uv[1]],
+      [uv[0] + uv_size[0], uv[1]],
+      [uv[0] + uv_size[0], uv[1] + uv_size[1]],
+      [uv[0], uv[1] + uv_size[1]],
+    ];
+    fillTri([f.pts[0], f.pts[1], f.pts[2]], [quads[0], quads[1], quads[2]], f);
+    fillTri([f.pts[0], f.pts[2], f.pts[3]], [quads[0], quads[2], quads[3]], f);
+  }
+  return { width: size, height: size, data };
+}

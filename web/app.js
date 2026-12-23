@@ -1,0 +1,1004 @@
+// BlockBenchBlock editor (Bedrock Block only) — clean-room UI.
+// The model/math spec lives in core.js and is mirrored by the Rust binary.
+import {
+  FACES, PRESETS, presetNames, makeCube, makeBone, validateModel, exportGeometry,
+  exportSnippets, importGeometry, collectFaces, computeBounds, modelSummary,
+  projectPoint, resolveFaceUv, defaultFaceUvSize, renderPixels, FACE_TINTS, shadeForFace,
+} from './core.js';
+
+// ------------------------------------------------------------- token/API ---
+const urlToken = new URLSearchParams(location.search).get('token');
+if (urlToken) sessionStorage.setItem('bbb-token', urlToken);
+const token = sessionStorage.getItem('bbb-token') || '';
+
+async function api(path, body) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error(`server ${res.status} on ${path}`);
+  return res.json();
+}
+
+// ------------------------------------------------------------------ state --
+const state = {
+  model: PRESETS.crate(),
+  selection: null, // {type:'cube'|'bone', bone, cube?}
+  yaw: 45, pitch: 35.264, zoom: 1,
+  showGrid: true, wireframe: false, useTexture: true,
+  textureImg: null, textureRgba: null,
+  activeFace: 'north',
+};
+
+const $ = (s) => document.querySelector(s);
+const canvas = $('#gl');
+const ctx = canvas.getContext('2d');
+
+function toast(msg, isError = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('error', isError);
+  t.hidden = false;
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
+function download(filename, content, type = 'application/json') {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// -------------------------------------------------------------- selection --
+function selectedCube() {
+  if (!state.selection || state.selection.type !== 'cube') return null;
+  const bone = state.model.bones[state.selection.bone];
+  return bone ? bone.cubes[state.selection.cube] || null : null;
+}
+function selectedBone() {
+  if (!state.selection) return null;
+  return state.model.bones[state.selection.bone] || null;
+}
+function select(sel) {
+  state.selection = sel;
+  renderOutliner();
+  renderProps();
+  updateStatus();
+  draw();
+}
+
+// ------------------------------------------------------------------- draw --
+function canvasSize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.max(50, Math.round(r.width * dpr));
+  canvas.height = Math.max(50, Math.round(r.height * dpr));
+  return { w: canvas.width, h: canvas.height, dpr };
+}
+
+function viewScale(w, h) {
+  return (Math.min(w, h) / 34) * state.zoom;
+}
+
+const TARGET = [8, 8, 8];
+function project(p, w, h) {
+  const s = viewScale(w, h);
+  return projectPoint([p[0] - TARGET[0], p[1] - TARGET[1], p[2] - TARGET[2]], state.yaw, state.pitch, s, w / 2, h / 2);
+}
+
+function drawTexturedTri(img, pts, uvs) {
+  // pts/uvs: 3 screen points + 3 texture-space points (texels)
+  const [p0, p1, p2] = pts;
+  const [q0, q1, q2] = uvs;
+  const dq = { x1: q1[0] - q0[0], y1: q1[1] - q0[1], x2: q2[0] - q0[0], y2: q2[1] - q0[1] };
+  const det = dq.x1 * dq.y2 - dq.y1 * dq.x2;
+  if (Math.abs(det) < 1e-9) return;
+  const dp = { x1: p1.x - p0.x, y1: p1.y - p0.y, x2: p2.x - p0.x, y2: p2.y - p0.y };
+  // screen = M * uv + t ; M = dp * inv(dq)
+  const a = (dp.x1 * dq.y2 - dp.x2 * dq.y1) / det;
+  const b = (dp.x2 * dq.y1 - dp.x1 * dq.y2) / det;
+  const c = (dp.y1 * dq.y2 - dp.y2 * dq.y1) / det;
+  const d = (dp.y2 * dq.y1 - dp.y1 * dq.x2) / det;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+  ctx.closePath(); ctx.clip();
+  ctx.setTransform(a, c, b, d, p0.x - a * q0[0] - b * q0[1], p0.y - c * q0[0] - d * q0[1]);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+}
+
+function faceUvCorners(uvRect) {
+  const { uv, uv_size } = uvRect;
+  return [
+    [uv[0], uv[1]],
+    [uv[0] + uv_size[0], uv[1]],
+    [uv[0] + uv_size[0], uv[1] + uv_size[1]],
+    [uv[0], uv[1] + uv_size[1]],
+  ];
+}
+
+function draw() {
+  const { w, h } = canvasSize();
+  const dark = document.documentElement.dataset.theme !== 'light';
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  if (dark) { grad.addColorStop(0, '#262b36'); grad.addColorStop(1, '#1b1f28'); }
+  else { grad.addColorStop(0, '#f2f4f8'); grad.addColorStop(1, '#dde2ea'); }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  if (state.showGrid) drawGrid(w, h, dark);
+
+  const faces = collectFaces(state.model).map((f) => {
+    const pts = f.corners.map((p) => project(p, w, h));
+    const depth = pts.reduce((s, p) => s + p.depth, 0) / pts.length;
+    const uvCorners = faceUvCorners(f.uvRect);
+    const texUvs = uvCorners.map(([u, v]) => [u, v]);
+    return { ...f, pts, depth, texUvs, shade: shadeForFace(f.corners) };
+  }).sort((a, b) => a.depth - b.depth);
+  state._drawnFaces = faces;
+
+  const useTex = state.useTexture && state.textureImg;
+  for (const f of faces) {
+    const tris = [[0, 1, 2], [0, 2, 3]];
+    for (const t of tris) {
+      const pts = t.map((i) => f.pts[i]);
+      const uvs = t.map((i) => f.texUvs[i]);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y); ctx.lineTo(pts[1].x, pts[1].y); ctx.lineTo(pts[2].x, pts[2].y);
+      ctx.closePath();
+      if (useTex) {
+        // tint via shade overlay after textured fill
+        ctx.save(); ctx.closePath(); ctx.clip();
+        drawTexturedTri(state.textureImg, pts, uvs);
+        const sh = f.shade;
+        if (sh < 0.99) {
+          ctx.fillStyle = sh > 0.6 ? `rgba(255,255,255,${(1 - sh) * 0.35})` : `rgba(0,0,0,${(0.62 - sh) * 1.1})`;
+          ctx.fill();
+        }
+        ctx.restore();
+      } else {
+        const tint = FACE_TINTS[f.face];
+        const sh = f.shade;
+        ctx.fillStyle = `rgb(${Math.round(tint[0] * sh)},${Math.round(tint[1] * sh)},${Math.round(tint[2] * sh)})`;
+        ctx.fill();
+      }
+      if (state.wireframe) {
+        ctx.strokeStyle = dark ? 'rgba(255,255,255,.35)' : 'rgba(20,20,30,.35)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+    // subtle edge
+    ctx.beginPath();
+    f.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.strokeStyle = dark ? 'rgba(0,0,0,.28)' : 'rgba(0,0,0,.18)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // selection highlight
+  const sel = selectedCube();
+  if (sel) {
+    for (const f of faces) {
+      if (f.cube !== sel.name) continue;
+      ctx.beginPath();
+      f.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.strokeStyle = '#ffb224';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,178,36,.14)';
+      ctx.fill();
+    }
+  }
+}
+
+function drawGrid(w, h, dark) {
+  const line = (a, b, color, width = 1) => {
+    const pa = project(a, w, h), pb = project(b, w, h);
+    ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+  };
+  const minor = dark ? 'rgba(255,255,255,.06)' : 'rgba(30,40,60,.08)';
+  const major = dark ? 'rgba(255,255,255,.16)' : 'rgba(30,40,60,.22)';
+  for (let i = -16; i <= 32; i += 4) {
+    line([i, 0, -16], [i, 0, 32], i === 0 || i === 16 ? major : minor);
+    line([-16, 0, i], [32, 0, i], i === 0 || i === 16 ? major : minor);
+  }
+  // block boundary footprint
+  const bc = dark ? 'rgba(79,156,249,.8)' : 'rgba(47,127,224,.85)';
+  line([0, 0, 0], [16, 0, 0], bc, 1.6); line([16, 0, 0], [16, 0, 16], bc, 1.6);
+  line([16, 0, 16], [0, 0, 16], bc, 1.6); line([0, 0, 16], [0, 0, 0], bc, 1.6);
+  // axes through origin
+  line([0, 0, 0], [24, 0, 0], 'rgba(229,83,75,.75)');
+  line([0, 0, 0], [0, 24, 0], 'rgba(63,182,139,.75)');
+  line([0, 0, 0], [0, 0, 24], 'rgba(79,156,249,.75)');
+}
+
+// ------------------------------------------------------------ hit testing --
+function pointInTri(px, py, a, b, c) {
+  const d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+  if (Math.abs(d) < 1e-9) return false;
+  const l1 = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / d;
+  const l2 = ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / d;
+  const l3 = 1 - l1 - l2;
+  return l1 >= -0.01 && l2 >= -0.01 && l3 >= -0.01;
+}
+
+function pickCube(mx, my) {
+  const faces = state._drawnFaces || [];
+  const { dpr } = canvasSize();
+  const px = mx * dpr, py = my * dpr;
+  for (let i = faces.length - 1; i >= 0; i--) {
+    const f = faces[i];
+    if (pointInTri(px, py, f.pts[0], f.pts[1], f.pts[2]) || pointInTri(px, py, f.pts[0], f.pts[2], f.pts[3])) {
+      const bi = state.model.bones.findIndex((b) => b.name === f.bone);
+      if (bi < 0) continue;
+      const ci = state.model.bones[bi].cubes.findIndex((c) => c.name === f.cube);
+      if (ci >= 0) return { type: 'cube', bone: bi, cube: ci };
+    }
+  }
+  return null;
+}
+
+// --------------------------------------------------------------- pointer ---
+let drag = null;
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  canvas.classList.add('dragging');
+  const r = canvas.getBoundingClientRect();
+  const hit = pickCube(e.clientX - r.left, e.clientY - r.top);
+  drag = {
+    mode: hit ? 'move' : 'orbit',
+    x: e.clientX, y: e.clientY, moved: false,
+  };
+  if (hit) {
+    select(hit);
+    drag.vertical = e.altKey;
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+  if (drag.mode === 'orbit') {
+    state.yaw += dx * 0.45;
+    state.pitch = Math.max(-82, Math.min(82, state.pitch + dy * 0.45));
+    drag.x = e.clientX; drag.y = e.clientY;
+    draw();
+    return;
+  }
+  // move selected cube
+  const cube = selectedCube();
+  if (!cube) return;
+  const { w, h, dpr } = canvasSize();
+  const axisVec = (a) => {
+    const p0 = project(TARGET, w, h), p1 = project([TARGET[0] + a[0], TARGET[1] + a[1], TARGET[2] + a[2]], w, h);
+    return [(p1.x - p0.x) / dpr, (p1.y - p0.y) / dpr];
+  };
+  if (e.altKey || drag.vertical) {
+    const vy = axisVec([0, 1, 0]);
+    const denom = vy[0] * vy[0] + vy[1] * vy[1] || 1;
+    const a = (dx * vy[0] + dy * vy[1]) / denom;
+    cube.origin[1] += a;
+  } else {
+    const vx = axisVec([1, 0, 0]), vz = axisVec([0, 0, 1]);
+    const det = vx[0] * vz[1] - vz[0] * vx[1];
+    if (Math.abs(det) > 1e-6) {
+      const a = (dx * vz[1] - dy * vz[0]) / det;
+      const b = (vx[0] * dy - vx[1] * dx) / det;
+      cube.origin[0] += a;
+      cube.origin[2] += b;
+    }
+  }
+  drag.x = e.clientX; drag.y = e.clientY;
+  renderProps(false); // keep inputs in sync, without stealing focus rebuild
+  updateStatus();
+  validateSoon();
+  draw();
+});
+canvas.addEventListener('pointerup', (e) => {
+  canvas.classList.remove('dragging');
+  if (drag && !drag.moved && drag.mode === 'orbit') {
+    select(null);
+  }
+  drag = null;
+});
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  state.zoom = Math.max(0.25, Math.min(5, state.zoom * (e.deltaY < 0 ? 1.09 : 0.92)));
+  draw();
+}, { passive: false });
+
+// -------------------------------------------------------------- outliner ---
+function renderOutliner() {
+  const tree = $('#outliner-tree');
+  tree.innerHTML = '';
+  state.model.bones.forEach((bone, bi) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'tree-item';
+    const row = document.createElement('div');
+    row.className = 'tree-row' + (state.selection && state.selection.bone === bi && state.selection.type === 'bone' ? ' selected' : '');
+    row.innerHTML = `<span class="icon">⬢</span><span class="label">${escapeHtml(bone.name)}</span>`;
+    const eye = document.createElement('button');
+    eye.className = 'eye' + (bone.visible === false ? ' off' : '');
+    eye.textContent = bone.visible === false ? '◌' : '👁';
+    eye.title = 'Toggle bone visibility';
+    eye.onclick = (e) => { e.stopPropagation(); bone.visible = bone.visible === false ? true : false; renderOutliner(); draw(); };
+    row.appendChild(eye);
+    row.onclick = () => select({ type: 'bone', bone: bi });
+    wrap.appendChild(row);
+
+    const kids = document.createElement('div');
+    kids.className = 'tree-children';
+    bone.cubes.forEach((cube, ci) => {
+      const crow = document.createElement('div');
+      crow.className = 'tree-row' + (state.selection && state.selection.type === 'cube' && state.selection.bone === bi && state.selection.cube === ci ? ' selected' : '');
+      crow.innerHTML = `<span class="icon">▣</span><span class="label">${escapeHtml(cube.name)}</span><span class="label" style="flex:none;color:var(--muted);font-size:10.5px">${cube.size.map((v) => fmt(v)).join('×')}</span>`;
+      const ceye = document.createElement('button');
+      ceye.className = 'eye' + (cube.visible === false ? ' off' : '');
+      ceye.textContent = cube.visible === false ? '◌' : '👁';
+      ceye.onclick = (e) => { e.stopPropagation(); cube.visible = cube.visible === false ? true : false; renderOutliner(); draw(); };
+      crow.appendChild(ceye);
+      crow.onclick = () => select({ type: 'cube', bone: bi, cube: ci });
+      kids.appendChild(crow);
+    });
+    wrap.appendChild(kids);
+    tree.appendChild(wrap);
+  });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmt(n) { return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); }
+
+// ------------------------------------------------------------------ props --
+function numInput(value, onChange, step = '0.5') {
+  const input = document.createElement('input');
+  input.type = 'number'; input.step = step; input.value = value;
+  input.addEventListener('input', () => {
+    const v = parseFloat(input.value);
+    if (Number.isFinite(v)) onChange(v);
+  });
+  input.addEventListener('change', () => { renderProps(false); });
+  return input;
+}
+
+function vecRow(label, vec, onChange, axes = ['X', 'Y', 'Z']) {
+  const row = document.createElement('div');
+  row.className = 'prop-row';
+  const lab = document.createElement('label');
+  lab.textContent = label;
+  const wrap = document.createElement('div');
+  wrap.className = vec.length === 3 ? 'vec3' : 'vec2';
+  vec.forEach((v, i) => {
+    const span = document.createElement('span');
+    const ax = document.createElement('span');
+    ax.className = i === 0 ? 'axis ax-x' : i === 1 ? 'axis ay' : 'axis az';
+    ax.textContent = axes[i];
+    const input = numInput(v, (val) => { vec[i] = val; onChange(); });
+    span.appendChild(ax); span.appendChild(input);
+    wrap.appendChild(span);
+  });
+  row.appendChild(lab); row.appendChild(wrap);
+  return row;
+}
+
+function textRow(label, value, onChange) {
+  const row = document.createElement('div');
+  row.className = 'prop-row';
+  const lab = document.createElement('label'); lab.textContent = label;
+  const input = document.createElement('input');
+  input.type = 'text'; input.value = value;
+  input.addEventListener('input', () => onChange(input.value));
+  row.appendChild(lab); row.appendChild(input);
+  return row;
+}
+
+let activeInputs = [];
+function renderProps() {
+  const props = $('#props');
+  props.innerHTML = '';
+  activeInputs = [];
+  const cube = selectedCube();
+  $('#inspector-title').textContent = cube ? 'Cube' : selectedBone() ? 'Bone' : 'Elements';
+  $('#btn-duplicate').disabled = !state.selection;
+  $('#btn-delete').disabled = !state.selection;
+
+  if (!state.selection) {
+    props.innerHTML = '<p class="empty-note">Select a cube or bone in the outliner or viewport.</p>';
+    updateStatus();
+    return;
+  }
+
+  const changed = () => { updateStatus(); validateSoon(); draw(); };
+
+  if (cube) {
+    const bone = selectedBone();
+    props.appendChild(textRow('Name', cube.name, (v) => { cube.name = v; renderOutliner(); }));
+    props.appendChild(vecRow('From', cube.origin, changed));
+    props.appendChild(vecRow('Size', cube.size, () => { renderOutliner(); changed(); }));
+    const toRow = document.createElement('div');
+    toRow.className = 'prop-row';
+    toRow.innerHTML = `<label>To</label><div class="vec3">${cube.origin.map((o, i) => `<span><span class="axis ${i === 0 ? 'ax-x' : i === 1 ? 'ay' : 'az'}">${'XYZ'[i]}</span><input type="number" value="${fmt(o + cube.size[i])}" disabled></span>`).join('')}</div>`;
+    props.appendChild(toRow);
+    props.appendChild(vecRow('Rotation°', cube.rotation, changed));
+    const pivLabel = document.createElement('div');
+    pivLabel.className = 'checkbox-row';
+    pivLabel.innerHTML = `<label style="flex:1">Custom pivot</label>`;
+    const pivCheck = document.createElement('input');
+    pivCheck.type = 'checkbox'; pivCheck.checked = !!cube.pivot;
+    pivCheck.onchange = () => {
+      cube.pivot = pivCheck.checked ? [cube.origin[0] + cube.size[0] / 2, cube.origin[1] + cube.size[1] / 2, cube.origin[2] + cube.size[2] / 2] : null;
+      renderProps(); changed();
+    };
+    pivLabel.appendChild(pivCheck);
+    props.appendChild(pivLabel);
+    if (cube.pivot) props.appendChild(vecRow('Pivot', cube.pivot, changed));
+
+    const inflateRow = document.createElement('div');
+    inflateRow.className = 'prop-row';
+    inflateRow.innerHTML = '<label>Inflate</label>';
+    inflateRow.appendChild(numInput(cube.inflate || 0, (v) => { cube.inflate = v; changed(); }));
+    props.appendChild(inflateRow);
+
+    const mirrorRow = document.createElement('div');
+    mirrorRow.className = 'checkbox-row';
+    mirrorRow.innerHTML = '<span style="flex:1">Mirror (east/west flip)</span>';
+    const mCheck = document.createElement('input');
+    mCheck.type = 'checkbox'; mCheck.checked = !!cube.mirror;
+    mCheck.onchange = () => { cube.mirror = mCheck.checked; changed(); };
+    mirrorRow.appendChild(mCheck);
+    props.appendChild(mirrorRow);
+
+    // UV editor
+    const uvTitle = document.createElement('div');
+    uvTitle.className = 'section-title'; uvTitle.textContent = 'UV mapping';
+    props.appendChild(uvTitle);
+    const modeRow = document.createElement('div');
+    modeRow.className = 'prop-row';
+    modeRow.innerHTML = '<label>Mode</label>';
+    const modeSel = document.createElement('select');
+    modeSel.innerHTML = `<option value="box" ${cube.uv_mode !== 'per-face' ? 'selected' : ''}>Box UV (unfolded)</option><option value="per-face" ${cube.uv_mode === 'per-face' ? 'selected' : ''}>Per-face UV</option>`;
+    modeSel.onchange = () => {
+      cube.uv_mode = modeSel.value;
+      if (cube.uv_mode === 'per-face' && !cube.faces) {
+        cube.faces = {};
+        for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null };
+      }
+      renderProps(); changed();
+    };
+    modeRow.appendChild(modeSel);
+    props.appendChild(modeRow);
+
+    if (cube.uv_mode === 'per-face') {
+      const chips = document.createElement('div');
+      chips.className = 'face-chips';
+      for (const f of FACES) {
+        const b = document.createElement('button');
+        b.textContent = f[0].toUpperCase() + f.slice(1, 3);
+        b.title = f;
+        if (state.activeFace === f) b.classList.add('active');
+        if (!cube.faces || !cube.faces[f]) b.classList.add('missing');
+        b.onclick = () => { state.activeFace = f; renderProps(); };
+        chips.appendChild(b);
+      }
+      props.appendChild(chips);
+      const face = state.activeFace;
+      if (!cube.faces || !cube.faces[face]) {
+        const addBtn = document.createElement('button');
+        addBtn.textContent = `Add ${face} face`;
+        addBtn.onclick = () => {
+          if (!cube.faces) cube.faces = {};
+          cube.faces[face] = { uv: [0, 0], uv_size: null };
+          renderProps(); changed();
+        };
+        props.appendChild(addBtn);
+      } else {
+        const fdata = cube.faces[face];
+        props.appendChild(vecRow(`${face} UV`, fdata.uv, changed, ['U', 'V']));
+        const defSize = defaultFaceUvSize(cube.size, face);
+        const sizeRow = document.createElement('div');
+        sizeRow.className = 'prop-row';
+        sizeRow.innerHTML = `<label>uv_size (blank = ${defSize.join('×')})</label>`;
+        const sizeWrap = document.createElement('div');
+        sizeWrap.className = 'vec2';
+        [0, 1].forEach((i) => {
+          const span = document.createElement('span');
+          const ax = document.createElement('span');
+          ax.className = 'axis ' + (i === 0 ? 'ax-x' : 'ay');
+          ax.textContent = i === 0 ? 'W' : 'H';
+          const input = document.createElement('input');
+          input.type = 'number'; input.step = '0.5';
+          input.placeholder = String(defSize[i]);
+          input.value = fdata.uv_size ? fdata.uv_size[i] : '';
+          input.addEventListener('input', () => {
+            const v = parseFloat(input.value);
+            if (!fdata.uv_size) fdata.uv_size = [...defSize];
+            fdata.uv_size[i] = Number.isFinite(v) ? v : defSize[i];
+            if (input.value === '') fdata.uv_size = null;
+            changed();
+          });
+          span.appendChild(ax); span.appendChild(input);
+          sizeWrap.appendChild(span);
+        });
+        sizeRow.appendChild(sizeWrap);
+        props.appendChild(sizeRow);
+      }
+    } else {
+      props.appendChild(vecRow('Box UV', cube.uv || [0, 0], changed, ['U', 'V']));
+    }
+    void bone;
+  } else {
+    const bone = selectedBone();
+    props.appendChild(textRow('Name', bone.name, (v) => { bone.name = v; renderOutliner(); }));
+    const parentRow = document.createElement('div');
+    parentRow.className = 'prop-row';
+    parentRow.innerHTML = '<label>Parent</label>';
+    const psel = document.createElement('select');
+    psel.innerHTML = '<option value="">— none —</option>' + state.model.bones
+      .filter((b) => b.name !== bone.name)
+      .map((b) => `<option value="${escapeHtml(b.name)}" ${bone.parent === b.name ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('');
+    psel.onchange = () => { bone.parent = psel.value || null; changed(); };
+    parentRow.appendChild(psel);
+    props.appendChild(parentRow);
+    props.appendChild(vecRow('Pivot', bone.pivot, changed));
+    props.appendChild(vecRow('Rotation°', bone.rotation, changed));
+  }
+  updateStatus();
+}
+
+function renderModelProps() {
+  const wrap = $('#model-props');
+  wrap.innerHTML = '';
+  const m = state.model;
+  wrap.appendChild(textRow('Identifier', m.identifier, (v) => { m.identifier = v; updateStatus(); validateSoon(); }));
+  const fvRow = document.createElement('div');
+  fvRow.className = 'prop-row';
+  fvRow.innerHTML = '<label>Format</label>';
+  const fsel = document.createElement('select');
+  fsel.innerHTML = ['1.12.0', '1.14.0', '1.16.0'].map((v) => `<option ${m.format_version === v ? 'selected' : ''}>${v}</option>`).join('');
+  fsel.onchange = () => { m.format_version = fsel.value; validateSoon(); };
+  fvRow.appendChild(fsel);
+  wrap.appendChild(fvRow);
+
+  const texRow = document.createElement('div');
+  texRow.className = 'prop-row';
+  texRow.innerHTML = '<label>Texture size</label>';
+  const texWrap = document.createElement('div');
+  texWrap.className = 'vec2';
+  [['W', 'texture_width'], ['H', 'texture_height']].forEach(([a, key], i) => {
+    const span = document.createElement('span');
+    span.innerHTML = `<span class="axis ${i === 0 ? 'ax-x' : 'ay'}">${a}</span>`;
+    span.appendChild(numInput(m[key], (v) => { m[key] = Math.max(1, Math.round(v)); changed(); }, '1'));
+    texWrap.appendChild(span);
+  });
+  texRow.appendChild(texWrap);
+  wrap.appendChild(texRow);
+  const changed = () => { updateStatus(); validateSoon(); draw(); };
+
+  wrap.appendChild(vecRow('Vis. bounds off.', m.visible_bounds_offset, changed));
+  const vbRow = document.createElement('div');
+  vbRow.className = 'prop-row';
+  vbRow.innerHTML = '<label>Vis. bounds</label>';
+  const vbWrap = document.createElement('div');
+  vbWrap.className = 'vec2';
+  [['W', 'visible_bounds_width'], ['H', 'visible_bounds_height']].forEach(([a, key], i) => {
+    const span = document.createElement('span');
+    span.innerHTML = `<span class="axis ${i === 0 ? 'ax-x' : 'ay'}">${a}</span>`;
+    span.appendChild(numInput(m[key], (v) => { m[key] = v; changed(); }));
+    vbWrap.appendChild(span);
+  });
+  vbRow.appendChild(vbWrap);
+  wrap.appendChild(vbRow);
+  updateTextureMeta();
+}
+
+// -------------------------------------------------------------- validation -
+let validateTimer = null;
+function validateSoon() {
+  clearTimeout(validateTimer);
+  validateTimer = setTimeout(runValidation, 140);
+}
+function runValidation() {
+  let issues;
+  try { issues = validateModel(state.model); } catch (e) { issues = [{ level: 'error', code: 'ERR', message: String(e), path: '$' }]; }
+  const ul = $('#issues');
+  ul.innerHTML = '';
+  const el = $('#status-issues');
+  const errors = issues.filter((i) => i.level === 'error');
+  const warnings = issues.filter((i) => i.level === 'warning');
+  if (!issues.length) {
+    ul.innerHTML = '<li class="clean">✓ Model is valid for Bedrock blocks.</li>';
+    el.textContent = '✓ valid';
+    el.className = 'clean';
+  } else {
+    for (const i of issues) {
+      const li = document.createElement('li');
+      li.className = i.level;
+      li.innerHTML = `<span class="code">${i.code}</span> ${escapeHtml(i.message)}`;
+      li.title = i.path;
+      ul.appendChild(li);
+    }
+    el.textContent = errors.length ? `✗ ${errors.length} error(s)` : `⚠ ${warnings.length} warning(s)`;
+    el.className = errors.length ? 'has-error' : 'has-warn';
+  }
+}
+
+function updateStatus() {
+  const s = modelSummary(state.model);
+  const b = s.bounds;
+  $('#status-model').textContent =
+    `${s.identifier} · ${s.bones} bone(s) · ${s.cubes} cube(s) · ${s.faces} faces` +
+    (b ? ` · bounds [${b.min.map(fmt).join(', ')}]..[${b.max.map(fmt).join(', ')}]` : '');
+  const cube = selectedCube();
+  const bone = selectedBone();
+  $('#status-sel').textContent = cube
+    ? `Selected cube “${cube.name}” in bone “${bone ? bone.name : '?'}”`
+    : bone ? `Selected bone “${bone.name}”` : 'Nothing selected';
+}
+
+// ----------------------------------------------------------------- texture -
+function extractRgba(img) {
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  try {
+    const d = g.getImageData(0, 0, c.width, c.height);
+    return { width: c.width, height: c.height, data: new Uint8Array(d.data) };
+  } catch { return null; }
+}
+
+function setTexture(img, sourceLabel) {
+  state.textureImg = img;
+  state.textureRgba = extractRgba(img);
+  const preview = $('#texture-img');
+  preview.src = img.src;
+  preview.hidden = false;
+  $('#texture-none').hidden = true;
+  updateTextureMeta(sourceLabel);
+  draw();
+}
+
+function updateTextureMeta(sourceLabel) {
+  const m = state.model;
+  const tex = state.textureImg
+    ? `${state.textureImg.naturalWidth}×${state.textureImg.naturalHeight}px image${sourceLabel ? ` (${sourceLabel})` : ''}`
+    : 'no image bound';
+  $('#texture-meta').textContent = `Model UV space: ${m.texture_width}×${m.texture_height} texels · image: ${tex}`;
+}
+
+async function loadTextureFromUrl(url, label, setDims = true) {
+  const img = new Image();
+  await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = url; });
+  if (setDims) {
+    state.model.texture_width = img.naturalWidth;
+    state.model.texture_height = img.naturalHeight;
+    renderModelProps();
+  }
+  setTexture(img, label);
+}
+
+async function loadTextureFile(file) {
+  const url = URL.createObjectURL(file);
+  try { await loadTextureFromUrl(url, file.name); }
+  catch (e) { toast(`Could not load texture: ${e.message}`, true); }
+}
+
+// ------------------------------------------------------------------ toolbar --
+function bindToggle(id, initial, onChange) {
+  const btn = $(id);
+  let val = initial;
+  btn.classList.toggle('active', val);
+  btn.onclick = () => { val = !val; btn.classList.toggle('active', val); onChange(val); draw(); };
+  return () => val;
+}
+bindToggle('#tool-grid', true, (v) => { state.showGrid = v; });
+bindToggle('#tool-wire', false, (v) => { state.wireframe = v; });
+bindToggle('#tool-texture', true, (v) => { state.useTexture = v; });
+$('#tool-orbit').onclick = () => toast('Orbit: drag empty viewport space. Drag a cube to move it (Alt = vertical).');
+$('#tool-move').onclick = () => toast('Move: drag any cube face. Hold Alt while dragging for vertical movement.');
+$('#tool-reset-view').onclick = () => { state.yaw = 45; state.pitch = 35.264; state.zoom = 1; draw(); };
+
+// -------------------------------------------------------------- add/remove --
+function addCube() {
+  const bi = state.selection && state.selection.type ? state.selection.bone : 0;
+  const bone = state.model.bones[bi] || state.model.bones[0];
+  if (!bone) { toast('Add a bone first.', true); return; }
+  const cube = makeCube({ origin: [4, 4, 4], size: [8, 8, 8], uv_mode: bone.cubes[0] ? bone.cubes[0].uv_mode : 'box' });
+  if (cube.uv_mode === 'per-face') {
+    cube.faces = {};
+    for (const f of FACES) cube.faces[f] = { uv: [0, 0], uv_size: null };
+  }
+  bone.cubes.push(cube);
+  select({ type: 'cube', bone: state.model.bones.indexOf(bone), cube: bone.cubes.length - 1 });
+  validateSoon();
+}
+function addBone() {
+  let name = 'bone';
+  let n = 1;
+  const names = new Set(state.model.bones.map((b) => b.name));
+  while (names.has(`${name}${n}`)) n += 1;
+  const bone = makeBone({ name: `${name}${n}`, cubes: [makeCube({ origin: [6, 6, 6], size: [4, 4, 4] })] });
+  state.model.bones.push(bone);
+  select({ type: 'bone', bone: state.model.bones.length - 1 });
+  validateSoon();
+}
+function deleteSelection() {
+  if (!state.selection) return;
+  if (state.selection.type === 'cube') {
+    const bone = state.model.bones[state.selection.bone];
+    if (bone) bone.cubes.splice(state.selection.cube, 1);
+  } else {
+    state.model.bones.splice(state.selection.bone, 1);
+  }
+  select(null);
+  validateSoon();
+}
+function duplicateSelection() {
+  if (!state.selection) return;
+  if (state.selection.type === 'cube') {
+    const bone = state.model.bones[state.selection.bone];
+    const src = bone.cubes[state.selection.cube];
+    const copy = JSON.parse(JSON.stringify(src));
+    copy.name = `${src.name}_copy`;
+    copy.origin = copy.origin.map((v) => v + 1);
+    if (copy.pivot) copy.pivot = copy.pivot.map((v) => v + 1);
+    bone.cubes.splice(state.selection.cube + 1, 0, copy);
+    select({ type: 'cube', bone: state.selection.bone, cube: state.selection.cube + 1 });
+  } else {
+    const src = state.model.bones[state.selection.bone];
+    const copy = JSON.parse(JSON.stringify(src));
+    let n = 2;
+    const names = new Set(state.model.bones.map((b) => b.name));
+    while (names.has(`${src.name}_${n}`)) n += 1;
+    copy.name = `${src.name}_${n}`;
+    for (const c of copy.cubes) c.origin = c.origin.map((v) => v + 1);
+    state.model.bones.splice(state.selection.bone + 1, 0, copy);
+    select({ type: 'bone', bone: state.selection.bone + 1 });
+  }
+  validateSoon();
+}
+
+$('#btn-add-cube').onclick = addCube;
+$('#btn-add-bone').onclick = addBone;
+$('#btn-delete').onclick = deleteSelection;
+$('#btn-duplicate').onclick = duplicateSelection;
+
+// ------------------------------------------------------------------- menus --
+function closeMenus() {
+  document.querySelectorAll('.dropdown').forEach((d) => { d.hidden = true; });
+}
+function toggleMenu(id) {
+  const el = $(id);
+  const was = el.hidden;
+  closeMenus();
+  el.hidden = !was;
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.menu-group')) closeMenus();
+});
+
+function buildNewMenu() {
+  const menu = $('#menu-new');
+  menu.innerHTML = '';
+  const labels = {
+    full: 'Full block (16³)', slab: 'Slab', pillar: 'Pillar', stairs: 'Stairs', crate: 'Crate (showcase)', cross: 'Cross plates (plant)',
+  };
+  for (const name of presetNames()) {
+    const b = document.createElement('button');
+    b.textContent = labels[name] || name;
+    b.onclick = () => {
+      state.model = PRESETS[name]();
+      state.selection = null;
+      closeMenus();
+      renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
+      toast(`New model: ${state.model.identifier}`);
+    };
+    menu.appendChild(b);
+  }
+}
+$('#btn-new').onclick = (e) => { e.stopPropagation(); toggleMenu('#menu-new'); };
+$('#btn-export').onclick = (e) => { e.stopPropagation(); toggleMenu('#menu-export'); };
+
+function shortName() {
+  return (state.model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
+}
+
+async function doExport(kind) {
+  closeMenus();
+  const model = state.model;
+  const issues = validateModel(model);
+  const errors = issues.filter((i) => i.level === 'error');
+  if (errors.length) {
+    toast(`Model has ${errors.length} error(s) — fix them before exporting.`, true);
+    runValidation();
+    return;
+  }
+  try {
+    if (kind === 'geometry') {
+      download(`${shortName()}.geo.json`, JSON.stringify(exportGeometry(model), null, 2) + '\n');
+      toast('Exported geometry JSON');
+    } else if (kind === 'blocks') {
+      download(`${shortName()}.blocks.json`, JSON.stringify(exportSnippets(model).blocks_json_entry, null, 2) + '\n');
+      toast('Exported blocks.json entry — merge into your RP blocks.json');
+    } else if (kind === 'blockdef') {
+      download(`${shortName()}.block.json`, JSON.stringify(exportSnippets(model).block_definition, null, 2) + '\n');
+      toast('Exported modern block definition (1.21.50+)');
+    } else if (kind === 'lang') {
+      download('en_US.lang', exportSnippets(model).lang_entry + '\n', 'text/plain');
+      toast('Exported .lang entry');
+    } else if (kind === 'copy') {
+      await navigator.clipboard.writeText(JSON.stringify(exportGeometry(model), null, 2));
+      toast('Geometry JSON copied to clipboard');
+    } else if (kind === 'png') {
+      await exportPng();
+    }
+  } catch (e) {
+    toast(`Export failed: ${e.message}`, true);
+  }
+}
+
+function bytesToB64(bytes) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function exportPng() {
+  const payload = { model: state.model, size: 512, yaw: state.yaw, pitch: state.pitch };
+  if (state.textureRgba && state.useTexture) {
+    payload.texture = { width: state.textureRgba.width, height: state.textureRgba.height, data_b64: bytesToB64(state.textureRgba.data) };
+  }
+  try {
+    const res = await api('/api/render', payload);
+    const bytes = Uint8Array.from(atob(res.png_b64), (c) => c.charCodeAt(0));
+    download(`${shortName()}_preview.png`, new Blob([bytes], { type: 'image/png' }));
+    toast('Rendered preview PNG via server');
+  } catch {
+    const img = renderPixels(state.model, state.textureRgba, { size: 512, yaw: state.yaw, pitch: state.pitch, background: [32, 36, 46, 255] });
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    download(`${shortName()}_preview.png`, blob);
+    toast('Rendered preview PNG locally (server render unavailable)');
+  }
+}
+
+document.querySelectorAll('#menu-export button').forEach((b) => {
+  b.onclick = () => doExport(b.dataset.export);
+});
+$('#btn-validate').onclick = async () => {
+  runValidation();
+  try {
+    const res = await api('/api/validate', { model: state.model });
+    const bad = res.issues.filter((i) => i.level === 'error').length;
+    toast(bad ? `Server validation: ${bad} error(s)` : 'Server validation: no errors', !!bad);
+  } catch { toast('Client validation shown below (server unreachable)'); }
+};
+
+// ------------------------------------------------------------------ import --
+$('#btn-import').onclick = () => $('#file-import').click();
+$('#file-import').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (f) await importFile(f);
+  e.target.value = '';
+});
+async function importFile(file) {
+  try {
+    const json = JSON.parse(await file.text());
+    state.model = importGeometry(json);
+    state.selection = null;
+    renderOutliner(); renderModelProps(); renderProps(); updateStatus(); validateSoon(); draw();
+    toast(`Imported ${state.model.identifier}`);
+  } catch (err) {
+    toast(`Import failed: ${err.message}`, true);
+  }
+}
+
+// ----------------------------------------------------------------- texture --
+$('#btn-texture-upload').onclick = () => $('#file-texture').click();
+$('#file-texture').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (f) await loadTextureFile(f);
+  e.target.value = '';
+});
+$('#btn-texture-default').onclick = async () => {
+  try { await loadTextureFromUrl('examples/textures/stone.png', 'bundled stone'); toast('Bound bundled stone texture'); }
+  catch { toast('Bundled texture not found on this server', true); }
+};
+$('#btn-texture-clear').onclick = () => {
+  state.textureImg = null; state.textureRgba = null;
+  $('#texture-img').hidden = true;
+  $('#texture-none').hidden = false;
+  updateTextureMeta();
+  draw();
+};
+
+// drag & drop onto viewport
+const viewport = $('#viewport');
+['dragenter', 'dragover'].forEach((ev) => viewport.addEventListener(ev, (e) => {
+  e.preventDefault();
+  $('#drop-hint').hidden = false;
+}));
+['dragleave', 'drop'].forEach((ev) => viewport.addEventListener(ev, (e) => {
+  e.preventDefault();
+  $('#drop-hint').hidden = true;
+}));
+viewport.addEventListener('drop', async (e) => {
+  const files = [...(e.dataTransfer.files || [])];
+  for (const f of files) {
+    if (f.type.startsWith('image/')) await loadTextureFile(f);
+    else if (f.name.endsWith('.json')) await importFile(f);
+  }
+});
+
+// ------------------------------------------------------------------- misc --
+$('#btn-theme').onclick = () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  draw();
+};
+
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelection(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); doExport('geometry'); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelection(); }
+  else if (e.key.startsWith('Arrow') || e.key === 'PageUp' || e.key === 'PageDown') {
+    const cube = selectedCube();
+    if (!cube) return;
+    e.preventDefault();
+    const step = e.shiftKey ? 0.5 : 1;
+    if (e.key === 'ArrowLeft') cube.origin[0] -= step;
+    if (e.key === 'ArrowRight') cube.origin[0] += step;
+    if (e.key === 'ArrowUp') cube.origin[2] -= step;
+    if (e.key === 'ArrowDown') cube.origin[2] += step;
+    if (e.key === 'PageUp') cube.origin[1] += step;
+    if (e.key === 'PageDown') cube.origin[1] -= step;
+    renderProps(false); updateStatus(); validateSoon(); draw();
+  }
+});
+
+window.addEventListener('resize', draw);
+
+async function initServerStatus() {
+  const el = $('#server-status');
+  const foot = $('#bottom-server');
+  try {
+    const h = await api('/api/health');
+    el.textContent = `● server (${h.service})`;
+    el.className = 'server-status ok';
+    foot.textContent = `server: ${location.origin} · ${h.service} v${h.version}`;
+  } catch {
+    el.textContent = '● server offline (local editing)';
+    el.className = 'server-status bad';
+    foot.textContent = 'server: offline — UI still works locally';
+  }
+}
+
+// -------------------------------------------------------------------- init --
+buildNewMenu();
+renderOutliner();
+renderModelProps();
+renderProps();
+updateStatus();
+runValidation();
+initServerStatus();
+draw();
+// Best-effort bundled texture so the showcase crate looks right immediately.
+loadTextureFromUrl('examples/textures/crate.png', 'bundled crate', false)
+  .catch(() => loadTextureFromUrl('examples/textures/stone.png', 'bundled stone', false).catch(() => {}));

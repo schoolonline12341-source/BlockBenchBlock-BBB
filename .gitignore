@@ -1,0 +1,6 @@
+/target
+/node_modules
+*.log
+.DS_Store
+*_preview.png
+en_US.lang
