@@ -323,14 +323,11 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                     };
                     normalized.namespace = model_v.namespace.clone();
                     normalized.block_props = model_v.block_props.clone();
-                    match Ok(normalized) {
-                        Ok(norm) => respond_json(
-                            stream,
-                            200,
-                            &json::obj(vec![("model", model::to_editor_value(&norm))]),
-                        ),
-                        Err(e) => respond_error(stream, 400, &e),
-                    }
+                    respond_json(
+                        stream,
+                        200,
+                        &json::obj(vec![("model", model::to_editor_value(&normalized))]),
+                    );
                 }
                 "/api/addon" => {
                     let tex = payload.get("texture").and_then(|v| v.as_str());
