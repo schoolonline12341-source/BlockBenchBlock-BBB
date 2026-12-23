@@ -944,6 +944,7 @@ function setTexture(img, sourceLabel) {
   preview.hidden = false;
   $('#texture-none').hidden = true;
   updateTextureMeta(sourceLabel);
+  if (state.textureRgba) preview.style.cursor = 'crosshair';
   draw();
 }
 
@@ -970,6 +971,173 @@ async function loadTextureFile(file) {
   const url = URL.createObjectURL(file);
   try { await loadTextureFromUrl(url, file.name); }
   catch (e) { toast(`Could not load texture: ${e.message}`, true); }
+}
+
+
+// ---------------------------------------------------------------- painting --
+// Paint directly on the texture preview: each click paints one texel block
+// (image px / UV space) into state.textureRgba, which add-on export and the
+// PNG render already use. Tools: pencil, eyedropper (Alt-click also picks),
+// fill (flood). The painted canvas behind the preview is regenerated from
+// textureRgba so the <img> preview and the 3D view stay in sync.
+let paintTool = 'pencil';
+let paintColor = '#ff0000';
+let paintingCanvas = null;
+
+function hexToRgba(hex) {
+  const m = /^#?([0-9a-fA-F]{6})$/.exec(hex || '');
+  if (!m) return [255, 0, 0, 255];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
+}
+function rgbaToHex(r, g, b) {
+  const h = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+function setPaintColor(hex) {
+  paintColor = hex;
+  const input = $('#paint-color');
+  if (input && input.value !== hex) input.value = hex;
+}
+
+function setPaintTool(tool) {
+  paintTool = tool;
+  document.querySelectorAll('.paint-tool').forEach((b) => {
+    const on = b.dataset.tool === tool;
+    b.classList.toggle('active', on);
+  });
+  const preview = $('#texture-img');
+  if (preview) preview.style.cursor = state.textureRgba ? (tool === 'fill' ? 'cell' : 'crosshair') : '';
+}
+
+function refreshTextureImage() {
+  // Regenerate the viewport image from textureRgba (which was edited).
+  if (!state.textureRgba) return;
+  const c = document.createElement('canvas');
+  c.width = state.textureRgba.width;
+  c.height = state.textureRgba.height;
+  const g = c.getContext('2d');
+  const imgData = new ImageData(new Uint8ClampedArray(state.textureRgba.data), c.width, c.height);
+  g.putImageData(imgData, 0, 0);
+  paintingCanvas = c;
+  state.textureImg = c;
+  // same-origin canvas: src is a fresh data URL; tainted canvas would throw, catch it
+  try {
+    const preview = $('#texture-img');
+    preview.src = c.toDataURL('image/png');
+    preview.hidden = false;
+  } catch { /* cross-origin taint: keep previous preview src */ }
+  draw();
+}
+
+function texelAtEvent(e) {
+  const img = $('#texture-img');
+  if (!img || !state.textureRgba) return null;
+  const r = img.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  const u = (e.clientX - r.left) / r.width;
+  const v = (e.clientY - r.top) / r.height;
+  if (u < 0 || u >= 1 || v < 0 || v >= 1) return null;
+  const tw = state.model.texture_width || state.textureRgba.width;
+  const th = state.model.texture_height || state.textureRgba.height;
+  return {
+    tx: Math.floor(u * tw), ty: Math.floor(v * th), tw, th,
+    iw: state.textureRgba.width, ih: state.textureRgba.height,
+  };
+}
+
+function paintTexel(tx, ty) {
+  const rgba = state.textureRgba;
+  if (!rgba) return;
+  const tw = state.model.texture_width || rgba.width;
+  const th = state.model.texture_height || rgba.height;
+  const x0 = Math.floor((tx / tw) * rgba.width), x1 = Math.max(x0 + 1, Math.floor(((tx + 1) / tw) * rgba.width));
+  const y0 = Math.floor((ty / th) * rgba.height), y1 = Math.max(y0 + 1, Math.floor(((ty + 1) / th) * rgba.height));
+  const [r, g, b, a] = hexToRgba(paintColor);
+  for (let y = y0; y < y1 && y < rgba.height; y++) {
+    for (let x = x0; x < x1 && x < rgba.width; x++) {
+      const i = (y * rgba.width + x) * 4;
+      rgba.data[i] = r; rgba.data[i + 1] = g; rgba.data[i + 2] = b; rgba.data[i + 3] = a;
+    }
+  }
+}
+
+function floodFill(tx, ty) {
+  const rgba = state.textureRgba;
+  if (!rgba) return;
+  const tw = state.model.texture_width || rgba.width;
+  const th = state.model.texture_height || rgba.height;
+  // operate in image space: seed pixel of the texel block
+  const sx = Math.min(rgba.width - 1, Math.floor((tx / tw) * rgba.width));
+  const sy = Math.min(rgba.height - 1, Math.floor((ty / th) * rgba.height));
+  const si = (sy * rgba.width + sx) * 4;
+  const sr = rgba.data[si], sg = rgba.data[si + 1], sb = rgba.data[si + 2], sa = rgba.data[si + 3];
+  const [r, g, b, a] = hexToRgba(paintColor);
+  if (sr === r && sg === g && sb === b && sa === a) return;
+  const stack = [[sx, sy]];
+  const seen = new Uint8Array(rgba.width * rgba.height);
+  while (stack.length) {
+    const [x, y] = stack.pop();
+    if (x < 0 || y < 0 || x >= rgba.width || y >= rgba.height) continue;
+    const idx = y * rgba.width + x;
+    if (seen[idx]) continue;
+    seen[idx] = 1;
+    const i = idx * 4;
+    if (rgba.data[i] !== sr || rgba.data[i + 1] !== sg || rgba.data[i + 2] !== sb || rgba.data[i + 3] !== sa) continue;
+    rgba.data[i] = r; rgba.data[i + 1] = g; rgba.data[i + 2] = b; rgba.data[i + 3] = a;
+    stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+}
+
+function pickColorAt(tx, ty) {
+  const rgba = state.textureRgba;
+  if (!rgba) return;
+  const tw = state.model.texture_width || rgba.width;
+  const th = state.model.texture_height || rgba.height;
+  const x = Math.min(rgba.width - 1, Math.floor((tx / tw) * rgba.width));
+  const y = Math.min(rgba.height - 1, Math.floor((ty / th) * rgba.height));
+  const i = (y * rgba.width + x) * 4;
+  setPaintColor(rgbaToHex(rgba.data[i], rgba.data[i + 1], rgba.data[i + 2]));
+}
+
+function bindPainting() {
+  const img = $('#texture-img');
+  if (!img) return;
+  let active = false;
+  img.addEventListener('pointerdown', (e) => {
+    const t = texelAtEvent(e);
+    if (!t) return;
+    e.preventDefault();
+    img.setPointerCapture && e.pointerId !== undefined && img.setPointerCapture(e.pointerId);
+    if (e.altKey || paintTool === 'eyedropper') {
+      pickColorAt(t.tx, t.ty);
+      return;
+    }
+    active = true;
+    if (paintTool === 'fill') {
+      floodFill(t.tx, t.ty);
+    } else {
+      paintTexel(t.tx, t.ty);
+    }
+    refreshTextureImage();
+  });
+  img.addEventListener('pointermove', (e) => {
+    if (!active || paintTool === 'fill') return;
+    const t = texelAtEvent(e);
+    if (!t) return;
+    paintTexel(t.tx, t.ty);
+    refreshTextureImage();
+  });
+  const stop = () => { active = false; };
+  img.addEventListener('pointerup', stop);
+  img.addEventListener('pointercancel', stop);
+  document.querySelectorAll('.paint-tool').forEach((b) => {
+    b.onclick = () => setPaintTool(b.dataset.tool);
+  });
+  const colorInput = $('#paint-color');
+  if (colorInput) colorInput.addEventListener('input', () => setPaintColor(colorInput.value));
+  setPaintTool(paintTool);
 }
 
 // ------------------------------------------------------------------ toolbar --
@@ -1340,6 +1508,7 @@ renderOutliner();
 renderModelProps();
 renderProps();
 updateStatus();
+bindPainting();
 runValidation();
 initServerStatus();
 draw();

@@ -117,6 +117,12 @@
         <span id="texture-none">No texture bound — drop a PNG here or use Upload.</span>
       </div>
       <div class="texture-meta" id="texture-meta">texture_width/height are set in Model (left panel).</div>
+      <div class="texture-actions paint-row">
+        <button class="paint-tool active" data-tool="pencil" title="Pencil: paint texels on the preview">✏ Pencil</button>
+        <button class="paint-tool" data-tool="eyedropper" title="Eyedropper: pick a colour (Alt-click also picks)">💧 Pick</button>
+        <button class="paint-tool" data-tool="fill" title="Fill: flood-fill a region">🪣 Fill</button>
+        <input type="color" id="paint-color" value="#ff0000" title="Paint colour">
+      </div>
       <div class="texture-actions">
         <button id="btn-texture-upload">Upload texture</button>
         <input type="file" id="file-texture" accept="image/png,image/*" hidden>
