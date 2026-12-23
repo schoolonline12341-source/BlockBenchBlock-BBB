@@ -8,7 +8,7 @@ import {
   PRESETS, validateModel, exportGeometry, importGeometry, computeBounds,
   boxUvRects, resolveFaceUv, renderPixels, FACES, makeModel, makeBone, makeCube,
   autoVisibleBounds, blockBox, exportSnippets,
-  crc32, zipStore, deterministicUuid, buildAddonPacks, buildAddon, collectMaterialInstances,
+  crc32, zipStore, deterministicUuid, buildAddonPacks, buildAddon, collectMaterialInstances, recipeSnippet,
 } from '../web/core.js';
 
 // Minimal stored-ZIP reader for tests (local headers only).
@@ -401,6 +401,25 @@ ok('light components + BBB031 range', () => {
     b.block_props.light_emission = bad;
     assert.ok(validateModel(b).some((i) => i.code === 'BBB031'), String(bad));
   }
+});
+
+ok('shaped recipe snippet + packed recipe file + BBB033', () => {
+  const m = PRESETS.slab();
+  assert.equal(exportSnippets(m).recipe, null);
+  Object.assign(m.block_props.recipe, { enabled: true, ingredient: 'minecraft:oak_planks', count: 2, shape: 'pillar' });
+  const r = recipeSnippet(m);
+  assert.equal(r.format_version, '1.20.10');
+  const shaped = r['minecraft:recipe_shaped'];
+  assert.equal(shaped.description.identifier, 'bbb:slab_block');
+  assert.deepEqual(shaped.pattern, [' A ', ' A ', ' A ']);
+  assert.deepEqual(shaped.key, { A: { item: 'minecraft:oak_planks' } });
+  assert.deepEqual(shaped.result, { item: 'bbb:slab_block', count: 2 });
+  assert.deepEqual(shaped.tags, ['crafting_table']);
+  const packs = buildAddonPacks(m);
+  assert.ok(packs.bp.some(([n]) => n === 'recipes/slab_block.json'), packs.bp.map((e) => e[0]).join(','));
+  const bad = PRESETS.slab();
+  Object.assign(bad.block_props.recipe, { enabled: true, ingredient: 'stone', count: 0, shape: 'blob' });
+  assert.equal(validateModel(bad).filter((i) => i.code === 'BBB033').length, 3);
 });
 
 ok('committed examples/*.geo.json validate cleanly and match preset exports', () => {

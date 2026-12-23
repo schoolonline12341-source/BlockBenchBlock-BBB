@@ -307,6 +307,10 @@ fn handle_api(stream: &mut TcpStream, req: &Request, token: &Option<String>) {
                             ("block_definition", blockdef),
                             ("lang_entry", Value::Str(lang)),
                             ("voxel_shape", voxel),
+                            (
+                                "recipe",
+                                model::recipe_snippet(&model_v, ns).ok().flatten().unwrap_or(Value::Null),
+                            ),
                         ]),
                     );
                 }

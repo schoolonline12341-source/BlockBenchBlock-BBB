@@ -133,6 +133,41 @@ pub fn validate(model: &Model) -> Vec<Issue> {
             }
         }
     }
+    if model.block_props.recipe_enabled {
+        let r = &model.block_props;
+        let ing = r.recipe_ingredient.as_str();
+        let ing_ok = {
+            let parts: Vec<&str> = ing.splitn(2, ':').collect();
+            parts.len() == 2
+                && crate::model::valid_namespace(parts[0])
+                && !parts[1].is_empty()
+                && parts[1].chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '/' | '-'))
+        };
+        if !ing_ok {
+            err(
+                "BBB033",
+                format!("recipe ingredient \"{}\" must be a namespaced item id like \"minecraft:stone\"", ing),
+                "$.block_props.recipe.ingredient".to_string(),
+                &mut issues,
+            );
+        }
+        if r.recipe_count.fract() != 0.0 || !(1.0..=64.0).contains(&r.recipe_count) {
+            err(
+                "BBB033",
+                format!("recipe count \"{}\" is invalid (integer 1..64)", r.recipe_count),
+                "$.block_props.recipe.count".to_string(),
+                &mut issues,
+            );
+        }
+        if !matches!(r.recipe_shape.as_str(), "full" | "slab" | "pillar" | "ring") {
+            err(
+                "BBB033",
+                format!("recipe shape \"{}\" is invalid (full, slab, pillar, ring)", r.recipe_shape),
+                "$.block_props.recipe.shape".to_string(),
+                &mut issues,
+            );
+        }
+    }
     if !["1.12.0", "1.14.0", "1.16.0"].contains(&model.format_version.as_str()) {
         warn(
             "BBB002",

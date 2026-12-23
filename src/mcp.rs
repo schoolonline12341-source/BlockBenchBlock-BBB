@@ -85,6 +85,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
                 ("block_definition", blockdef),
                 ("lang_entry", Value::Str(lang)),
                 ("voxel_shape", voxel),
+                ("recipe", model::recipe_snippet(&model, ns)?.unwrap_or(Value::Null)),
             ]))
         }
         "bbb_render" => {

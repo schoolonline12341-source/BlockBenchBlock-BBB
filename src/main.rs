@@ -312,13 +312,16 @@ fn cmd_export(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let files: Vec<(String, String)> = vec![
+    let mut files: Vec<(String, String)> = vec![
         (format!("{}.geo.json", short), json::stringify(&model::export_geometry(&m, fv), true) + "\n"),
         (format!("{}.blocks.json", short), json::stringify(&blocks, true) + "\n"),
         (format!("{}.block.json", short), json::stringify(&blockdef, true) + "\n"),
         ("en_US.lang".to_string(), lang + "\n"),
         (format!("{}.voxel.json", short), json::stringify(&voxel, true) + "\n"),
     ];
+    if let Ok(Some(recipe)) = model::recipe_snippet(&m, flag(args, "--namespace")) {
+        files.push((format!("{}.recipe.json", short), json::stringify(&recipe, true) + "\n"));
+    }
     for (name, content) in files {
         let dest = Path::new(out_dir).join(&name);
         match std::fs::write(&dest, content) {

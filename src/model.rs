@@ -1420,12 +1420,13 @@ pub fn build_addon_packs(
         None,
     );
 
-    let bp = vec![
+    let mut bp = vec![
         ("manifest.json".to_string(), json_bytes(&bp_manifest)),
         (format!("blocks/{}.json", short), json_bytes(&block_def)),
     ];
-    // recipe file is added by export_snippets consumers in later items via
-    // the `recipe` snippet field; the packs builder stays generic here.
+    if let Some(recipe) = recipe_snippet(m, namespace)? {
+        bp.push((format!("recipes/{}.json", short), json_bytes(&recipe)));
+    }
 
     let mut blocks_pairs: Vec<(String, Value)> = vec![("format_version".to_string(), Value::Str("1.19.30".to_string()))];
     if let Value::Obj(inner) = blocks_entry {
@@ -1483,6 +1484,55 @@ pub fn build_addon_packs(
         bp,
         rp,
     })
+}
+
+/// Crafting pattern rows per shape preset ('A' = the recipe ingredient).
+pub fn recipe_pattern(shape: &str) -> Vec<&'static str> {
+    match shape {
+        "slab" => vec!["   ", "   ", "AAA"],
+        "pillar" => vec![" A ", " A ", " A "],
+        "ring" => vec!["AAA", "A A", "AAA"],
+        _ => vec!["AAA", "AAA", "AAA"],
+    }
+}
+
+/// Shaped crafting recipe for this block (BP recipes/<name>.json), when
+/// block_props.recipe is enabled. Mirrors JS buildRecipe.
+pub fn recipe_snippet(m: &Model, namespace: Option<&str>) -> Result<Option<Value>, String> {
+    let ns = resolve_namespace(m, namespace)?;
+    if !m.block_props.recipe_enabled {
+        return Ok(None);
+    }
+    let identifier = format!("{}:{}", ns, short_name(&m.identifier));
+    let count = (m.block_props.recipe_count as i64).clamp(1, 64);
+    Ok(Some(json::obj(vec![
+        ("format_version", Value::Str("1.20.10".to_string())),
+        (
+            "minecraft:recipe_shaped",
+            json::obj(vec![
+                ("description", json::obj(vec![("identifier", Value::Str(identifier.clone()))])),
+                ("tags", Value::Arr(vec![Value::Str("crafting_table".to_string())])),
+                (
+                    "pattern",
+                    Value::Arr(recipe_pattern(&m.block_props.recipe_shape).iter().map(|r| Value::Str(r.to_string())).collect()),
+                ),
+                (
+                    "key",
+                    json::obj(vec![(
+                        "A",
+                        json::obj(vec![("item", Value::Str(m.block_props.recipe_ingredient.clone()))]),
+                    )]),
+                ),
+                (
+                    "result",
+                    json::obj(vec![
+                        ("item", Value::Str(identifier)),
+                        ("count", Value::Num(count as f64)),
+                    ]),
+                ),
+            ]),
+        ),
+    ])))
 }
 
 /// Assemble the full .mcaddon (ZIP of the two .mcpack files).
@@ -1828,6 +1878,34 @@ mod tests {
             let issues = crate::validate::validate(&bad);
             assert!(issues.iter().any(|i| i.code == "BBB031"), "{}: {:?}", bad_v, issues);
         }
+    }
+
+    #[test]
+    fn shaped_recipe_snippet_and_pack() {
+        let mut m = preset("slab").unwrap();
+        assert!(recipe_snippet(&m, None).unwrap().is_none());
+        m.block_props.recipe_enabled = true;
+        m.block_props.recipe_ingredient = "minecraft:oak_planks".to_string();
+        m.block_props.recipe_count = 2.0;
+        m.block_props.recipe_shape = "pillar".to_string();
+        let recipe = recipe_snippet(&m, None).unwrap().unwrap();
+        let shaped = recipe.get("minecraft:recipe_shaped").unwrap();
+        assert_eq!(shaped.get("description").unwrap().get("identifier").and_then(|v| v.as_str()), Some("bbb:slab_block"));
+        let pattern: Vec<String> = shaped.get("pattern").unwrap().as_arr().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        assert_eq!(pattern, [" A ", " A ", " A "]);
+        assert_eq!(
+            shaped.get("key").unwrap().get("A").unwrap().get("item").and_then(|v| v.as_str()),
+            Some("minecraft:oak_planks")
+        );
+        let packs = build_addon_packs(&m, None, None, None, None, None, [0, 0, 1]).unwrap();
+        assert!(packs.bp.iter().any(|(n, _)| n == "recipes/slab_block.json"));
+        let mut bad = preset("slab").unwrap();
+        bad.block_props.recipe_enabled = true;
+        bad.block_props.recipe_ingredient = "stone".to_string();
+        bad.block_props.recipe_count = 0.0;
+        bad.block_props.recipe_shape = "blob".to_string();
+        let issues = crate::validate::validate(&bad);
+        assert_eq!(issues.iter().filter(|i| i.code == "BBB033").count(), 3, "{:?}", issues);
     }
 
     fn canonical(v: &Value) -> Value {

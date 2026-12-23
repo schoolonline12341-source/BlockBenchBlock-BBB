@@ -698,6 +698,11 @@ function renderBlockProps() {
   wrap.appendChild(checkRow('Flammable', p.flammable, (v) => { p.flammable = v; changed(); }));
   wrap.appendChild(numRow('Flammable catch', p.flammable_catch ?? 50, (v) => { p.flammable_catch = v; validateSoon(); }));
   wrap.appendChild(numRow('Flammable destroy', p.flammable_destroy ?? 0, (v) => { p.flammable_destroy = v; validateSoon(); }));
+  const recipe = (p.recipe = p.recipe || { enabled: false, ingredient: 'minecraft:stone', count: 1, shape: 'full' });
+  wrap.appendChild(checkRow('Crafting recipe', recipe.enabled, (v) => { recipe.enabled = v; changed(); }));
+  wrap.appendChild(textRow('Recipe ingredient', recipe.ingredient || '', (v) => { recipe.ingredient = v; validateSoon(); }));
+  wrap.appendChild(numRow('Recipe count', recipe.count ?? 1, (v) => { recipe.count = v; validateSoon(); }));
+  wrap.appendChild(selectRow('Recipe shape', ['full', 'slab', 'pillar', 'ring'], recipe.shape || 'full', (v) => { recipe.shape = v; changed(); }));
 }
 
 // -------------------------------------------------------------- validation -
@@ -951,6 +956,11 @@ async function doExport(kind) {
       state.packVersion = (state.packVersion || 1) + 1;
       download(`${shortName()}.mcaddon`, new Blob([bytes], { type: 'application/octet-stream' }));
       toast(`Exported ${shortName()}.mcaddon — double-click to import both packs`);
+    } else if (kind === 'recipe') {
+      const recipe = exportSnippets(model).recipe;
+      if (!recipe) { toast('Enable the recipe in the Block panel first.', true); return; }
+      download(`${shortName()}.recipe.json`, JSON.stringify(recipe, null, 2) + '\n');
+      toast('Exported shaped crafting recipe');
     } else if (kind === 'copy') {
       await navigator.clipboard.writeText(JSON.stringify(exportGeometry(model), null, 2));
       toast('Geometry JSON copied to clipboard');

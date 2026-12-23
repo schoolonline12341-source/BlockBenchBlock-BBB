@@ -453,6 +453,20 @@ export function validateModel(model) {
       err('BBB032', `map_color "${p.map_color}" must look like "#RRGGBB"`, '$.block_props.map_color');
     }
   }
+  {
+    const r = model.block_props?.recipe;
+    if (r?.enabled) {
+      if (!/^[a-z][a-z0-9_]*:[a-z0-9_./-]+$/.test(r.ingredient || '')) {
+        err('BBB033', `recipe ingredient "${r.ingredient || ''}" must be a namespaced item id like "minecraft:stone"`, '$.block_props.recipe.ingredient');
+      }
+      if (!Number.isInteger(r.count) || r.count < 1 || r.count > 64) {
+        err('BBB033', `recipe count "${r.count}" is invalid (integer 1..64)`, '$.block_props.recipe.count');
+      }
+      if (!(r.shape in RECIPE_SHAPES)) {
+        err('BBB033', `recipe shape "${r.shape}" is invalid (${Object.keys(RECIPE_SHAPES).join(', ')})`, '$.block_props.recipe.shape');
+      }
+    }
+  }
   if (!['1.12.0', '1.14.0', '1.16.0'].includes(model.format_version)) {
     warn('BBB002', `format_version "${model.format_version}" is not a known Bedrock geometry version (1.12.0 recommended for blocks)`, '$.format_version');
   }
@@ -781,6 +795,35 @@ export function collectMaterialInstances(model) {
   return out;
 }
 
+/// Crafting pattern rows per shape preset ('A' = the recipe ingredient).
+export const RECIPE_SHAPES = {
+  full: ['AAA', 'AAA', 'AAA'],
+  slab: ['   ', '   ', 'AAA'],
+  pillar: [' A ', ' A ', ' A '],
+  ring: ['AAA', 'A A', 'AAA'],
+};
+
+function buildRecipe(identifier, props, opts = {}) {
+  const r = props.recipe || {};
+  const ingredient = opts.recipeIngredient || r.ingredient || 'minecraft:stone';
+  const count = Math.max(1, Math.min(64, Math.floor(r.count ?? 1) || 1));
+  const pattern = RECIPE_SHAPES[r.shape] || RECIPE_SHAPES.full;
+  return {
+    format_version: '1.20.10',
+    'minecraft:recipe_shaped': {
+      description: { identifier },
+      tags: ['crafting_table'],
+      pattern: [...pattern],
+      key: { A: { item: ingredient } },
+      result: { item: identifier, count },
+    },
+  };
+}
+
+export function recipeSnippet(model, opts = {}) {
+  return buildRecipe(exportSnippets(model, opts).identifier, model.block_props || {}, opts);
+}
+
 export function exportSnippets(model, opts = {}) {
   const short = (model.identifier || 'geometry.custom_block').replace(/^geometry\./, '');
   const namespace = opts.namespace || model.namespace || 'bbb';
@@ -865,6 +908,7 @@ export function exportSnippets(model, opts = {}) {
     },
     lang_entry: `tile.${identifier}.name=${(opts.displayName || props.display_name || short)}`,
     voxel_shape,
+    recipe: props.recipe?.enabled ? buildRecipe(identifier, props, opts) : null,
   };
 }
 
