@@ -205,12 +205,13 @@ pub fn validate(model: &Model) -> Vec<Issue> {
     }
 
     if let Some((min, max)) = compute_bounds(model) {
-        // Blockbench's Bedrock Block size limiter: span <= 30 per axis,
-        // centre off-centre by at most 7 from the block centre (0, 8, 0).
+        // Blockbench's Bedrock Block size limiter: the model must fit a
+        // 30x30x30 box whose centre may be off-centre by at most 7 from the
+        // block centre (0, 8, 0). That constrains the 30-box, NOT the
+        // model's own centre: shifting the box by 7 reaches x/z in
+        // [-22, 22] and y in [-14, 30], so any part of the model outside
+        // that envelope can never fit, whatever its span (BBB024).
         let span = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
-        let centre = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, (min[2] + max[2]) / 2.0];
-        let block_centre = [0.0, 8.0, 0.0];
-        let off_centre = (0..3).map(|i| (centre[i] - block_centre[i]).abs()).fold(0.0f64, f64::max);
         if span.iter().any(|v| *v > 30.0) {
             warn(
                 "BBB021",
@@ -222,12 +223,47 @@ pub fn validate(model: &Model) -> Vec<Issue> {
                 &mut issues,
             );
         }
-        if off_centre > 7.0 {
+        let limit_min = [-22.0, -14.0, -22.0];
+        let limit_max = [22.0, 30.0, 22.0];
+        let axis_names = ["x", "y", "z"];
+        let mut outside: Vec<String> = Vec::new();
+        for i in 0..3 {
+            if min[i] < limit_min[i] {
+                outside.push(format!("{} min {:.1} < {:.0}", axis_names[i], min[i], limit_min[i]));
+            }
+            if max[i] > limit_max[i] {
+                outside.push(format!("{} max {:.1} > {:.0}", axis_names[i], max[i], limit_max[i]));
+            }
+        }
+        if !outside.is_empty() {
             warn(
                 "BBB024",
                 format!(
-                    "model centre is off-centre by {:.1} units from the block centre (max 7 allowed by Blockbench's size limiter)",
-                    off_centre
+                    "model extends outside the oversized-block envelope (x/z -22..22, y -14..30): {}",
+                    outside.join("; ")
+                ),
+                "$.bones".to_string(),
+                &mut issues,
+            );
+        }
+        // Microsoft oversized custom blocks rule 3: at least 1 unit of the
+        // model on each axis must lie inside the base 16x16x16 block
+        // (x/z -8..8, y 0..16 in file coordinates).
+        let base_min = [-8.0, 0.0, -8.0];
+        let base_max = [8.0, 16.0, 8.0];
+        let mut short: Vec<String> = Vec::new();
+        for i in 0..3 {
+            let overlap = max[i].min(base_max[i]) - min[i].max(base_min[i]);
+            if overlap < 1.0 {
+                short.push(format!("{} overlap {:.1}", axis_names[i], overlap.max(0.0)));
+            }
+        }
+        if !short.is_empty() {
+            warn(
+                "BBB025",
+                format!(
+                    "model has less than 1 unit inside the base 16x16x16 block ({}); Microsoft requires at least 1 unit inside on every axis",
+                    short.join(", ")
                 ),
                 "$.bones".to_string(),
                 &mut issues,

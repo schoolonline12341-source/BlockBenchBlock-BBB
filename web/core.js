@@ -470,18 +470,38 @@ export function validateModel(model) {
   const bounds = computeBounds(model);
   if (bounds) {
     const { min, max } = bounds;
-    // Blockbench's Bedrock Block size limiter: total span <= 30 units per
-    // axis, and the model's centre may be off-centre by at most 7 units
-    // from the block centre (0, 8, 0 in file coordinates).
+    // Blockbench's Bedrock Block size limiter: the model must fit a
+    // 30x30x30 box whose centre may be off-centre by at most 7 units from
+    // the block centre (0, 8, 0). That constrains the 30-box, NOT the
+    // model's own centre: shifting the box by 7 reaches x/z in [-22, 22]
+    // and y in [-14, 30], so any part of the model outside that envelope
+    // can never fit, whatever its span (BBB024). Any model inside the
+    // envelope with span <= 30 fits some legal placement of the box.
     const span = [0, 1, 2].map((i) => max[i] - min[i]);
-    const centre = [0, 1, 2].map((i) => (min[i] + max[i]) / 2);
-    const blockCentre = [0, 8, 0];
-    const offCentre = Math.max(...centre.map((c, i) => Math.abs(c - blockCentre[i])));
     if (span.some((v) => v > 30)) {
       warn('BBB021', `model span ${span.map((v) => +v.toFixed(1)).join('x')} exceeds Blockbench's 30-unit Bedrock Block size limit`, '$.bones');
     }
-    if (offCentre > 7) {
-      warn('BBB024', `model centre is off-centre by ${offCentre.toFixed(1)} units from the block centre (max 7 allowed by Blockbench's size limiter)`, '$.bones');
+    const limitMin = [-22, -14, -22], limitMax = [22, 30, 22];
+    const axisNames = ['x', 'y', 'z'];
+    const outside = [];
+    for (let i = 0; i < 3; i++) {
+      if (min[i] < limitMin[i]) outside.push(`${axisNames[i]} min ${+min[i].toFixed(1)} < ${limitMin[i]}`);
+      if (max[i] > limitMax[i]) outside.push(`${axisNames[i]} max ${+max[i].toFixed(1)} > ${limitMax[i]}`);
+    }
+    if (outside.length) {
+      warn('BBB024', `model extends outside the oversized-block envelope (x/z -22..22, y -14..30): ${outside.join('; ')}`, '$.bones');
+    }
+    // Microsoft oversized custom blocks rule 3: at least 1 unit of the
+    // model on each axis must lie inside the base 16x16x16 block
+    // (x/z -8..8, y 0..16 in file coordinates).
+    const baseMin = [-8, 0, -8], baseMax = [8, 16, 8];
+    const short = [];
+    for (let i = 0; i < 3; i++) {
+      const overlap = Math.min(max[i], baseMax[i]) - Math.max(min[i], baseMin[i]);
+      if (overlap < 1) short.push(`${axisNames[i]} overlap ${+Math.max(0, overlap).toFixed(1)}`);
+    }
+    if (short.length) {
+      warn('BBB025', `model has less than 1 unit inside the base 16x16x16 block (${short.join(', ')}); Microsoft requires at least 1 unit inside on every axis`, '$.bones');
     }
     // Visible bounds, using Blockbench's calculateVisibleBox maths
     // (bounds shifted by +8, as in upstream).

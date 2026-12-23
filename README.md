@@ -69,13 +69,14 @@ A clean-room recreation of the Blockbench *Bedrock Block* workspace:
   editable `uv`/`uv_size` per face.
 - **Model panel** — `identifier`, `format_version`, texture size, visible bounds.
 - **Texture panel** — upload or drag-and-drop a PNG; it binds and previews with a checkerboard.
-- **Validation panel** — live, coded issues (`BBB001`…`BBB024`) explaining exactly
+- **Validation panel** — live, coded issues (`BBB001`…`BBB025`) explaining exactly
   what Bedrock will reject or clip.
 - **Export menu** — geometry (`.geo.json`), legacy `blocks.json` entry, modern
   `1.21.50+` block definition, `.lang` entry, collision/selection voxel shape,
   copy-to-clipboard, and a server-rendered PNG.
 - **Blockbench-aligned details** (from studying the upstream `bedrock_block` format):
-  centred coordinates (X/Z −8…8), the 30-unit size limit, auto-expanded visible
+  centred coordinates (X/Z −8…8), the 30-unit size limit with its ±22 / −14…30
+  envelope and ≥1-unit-inside-the-base-block rule, auto-expanded visible
   bounds, bone-inherited inflate/mirror, per-face `uv_rotation` /
   `material_instance`, and Blockbench-style flipped up/down UVs. See
   [docs/RESEARCH.md](docs/RESEARCH.md) — upstream is GPL, so behaviour was
@@ -161,7 +162,7 @@ clean-room) and [Craft Anything](https://github.com/storytold/craft-anything)
 
 ## Status & honest limits
 
-- **Verified:** JS spec tests (20/20) and Rust unit tests (20/20) both pass,
+- **Verified:** JS spec tests (22/22) and Rust unit tests (22/22) both pass,
   including a shared drift guard: both implementations validate the committed
   `examples/*.geo.json` and reproduce them byte-for-byte (canonically) from the
   presets. The preview-server API was smoke-tested (health/validate/export/

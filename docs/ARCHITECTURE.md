@@ -11,7 +11,7 @@ function-for-function in `src/model.rs`, `src/validate.rs` and `src/render.rs`.
 |---|---|---|
 | Editing (orbit/drag, panels) | `web/app.js` | — |
 | Model maths, presets, UV, bounds | `web/core.js` | `src/model.rs` |
-| Validation (`BBB001`–`BBB024`) | `web/core.js` | `src/validate.rs` |
+| Validation (`BBB001`–`BBB025`) | `web/core.js` | `src/validate.rs` |
 | Export (`.geo.json`, snippets) | `web/core.js` | `src/model.rs` |
 | PNG render | core rasterizer (fallback) | `src/render.rs` + `src/png.rs` |
 | HTTP server / API | `tools/preview.mjs` (dev shim) | `src/server.rs` |
@@ -50,6 +50,10 @@ fast-starting binary with no runtime dependencies.
 - Model units: 16 = 1 block; cube `origin` is the lower corner; +Y up.
   X/Z are centred on the block (full block: x/z ∈ [−8, 8], y ∈ [0, 16]),
   matching Blockbench's `bedrock_block` export (`centered_grid`).
+- Oversized-block limits: span ≤ 30 per axis (`BBB021`); geometry inside the
+  envelope x/z ∈ [−22, 22], y ∈ [−14, 30] (`BBB024` — the 30-box's centre may
+  shift ≤ 7 from the block centre, which constrains the box, not the model's
+  own centre); ≥ 1 unit inside the base 16×16×16 block on every axis (`BBB025`).
 - Visible bounds are auto-expanded on export with Blockbench's
   `calculateVisibleBox` algorithm (never shrunk); see `autoVisibleBounds`.
 - Per-face UVs support `uv_rotation` (multiples of 90°) and

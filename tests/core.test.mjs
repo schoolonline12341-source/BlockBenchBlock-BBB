@@ -197,10 +197,43 @@ ok('uv_rotation changes the rendered texture orientation', () => {
   assert.ok(ar > ab && br < bb, `rot0=${ar},${ab} rot180=${br},${bb}`);
 });
 
-ok('tiny cube far off-centre warns BBB024, not the span limit BBB021', () => {
-  const m = makeModel({ bones: [makeBone({ cubes: [makeCube({ origin: [20, 0, 0], size: [1, 1, 1] })] })] });
+ok('flat carpet on the block floor does not warn BBB024 (regression)', () => {
+  // Centre y=0.5 is 7.5 below the block centre (0,8,0) -- irrelevant: the
+  // 7-unit allowance constrains the 30-box, not the model's own centre.
+  const m = makeModel({ bones: [makeBone({ cubes: [makeCube({ origin: [-8, 0, -8], size: [16, 1, 16] })] })] });
   const codes = validateModel(m).map((i) => i.code);
+  assert.ok(!codes.includes('BBB024'), codes.join(','));
+  assert.ok(!codes.includes('BBB021'), codes.join(','));
+  assert.ok(!codes.includes('BBB025'), codes.join(','));
+});
+
+ok('BBB024 fires only outside the x/z -22..22, y -14..30 envelope', () => {
+  const codesOf = (origin, size) => validateModel(makeModel({ bones: [makeBone({ cubes: [makeCube({ origin, size })] })] })).map((i) => i.code);
+  // span 30 (BBB021 ok) and overlaps the base block, but x max 23 > 22
+  let codes = codesOf([-7, 0, -8], [30, 16, 16]);
   assert.ok(codes.includes('BBB024'), codes.join(','));
+  assert.ok(!codes.includes('BBB021'), codes.join(','));
+  assert.ok(!codes.includes('BBB025'), codes.join(','));
+  // exactly at the envelope limits is allowed: x -22..8, y 14..30
+  codes = codesOf([-22, 14, -8], [30, 16, 16]);
+  assert.ok(!codes.includes('BBB024'), codes.join(','));
+});
+
+ok('BBB025: at least 1 unit inside the base block on every axis', () => {
+  const codesOf = (origin, size) => validateModel(makeModel({ bones: [makeBone({ cubes: [makeCube({ origin, size })] })] })).map((i) => i.code);
+  // floating above the block: inside envelope/span limits, no base overlap
+  let codes = codesOf([-8, 20, -8], [16, 1, 16]);
+  assert.ok(codes.includes('BBB025'), codes.join(','));
+  assert.ok(!codes.includes('BBB024'), codes.join(','));
+  assert.ok(!codes.includes('BBB021'), codes.join(','));
+  // 0.5 units of y-overlap is not enough; exactly 1 unit is enough
+  assert.ok(codesOf([-8, 15.5, -8], [16, 1, 16]).includes('BBB025'));
+  assert.ok(!codesOf([-8, 15, -8], [16, 1, 16]).includes('BBB025'));
+  // tiny cube at x=20..21 fits a shifted 30-box (no BBB024/BBB021) but none
+  // of it lies inside the base block -> BBB025 only
+  codes = codesOf([20, 0, 0], [1, 1, 1]);
+  assert.ok(codes.includes('BBB025'), codes.join(','));
+  assert.ok(!codes.includes('BBB024'), codes.join(','));
   assert.ok(!codes.includes('BBB021'), codes.join(','));
 });
 

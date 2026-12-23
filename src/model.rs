@@ -1102,12 +1102,61 @@ mod tests {
     }
 
     #[test]
-    fn validator_flags_off_centre_tiny_cube() {
+    fn validator_allows_flat_carpet_on_block_floor() {
+        // Centre y=0.5 is 7.5 below the block centre (0,8,0) -- irrelevant:
+        // the 7-unit allowance constrains the 30-box, not the model's centre.
         let mut m = preset("full").unwrap();
-        m.bones[0].cubes[0].origin = [20.0, 0.0, 0.0];
-        m.bones[0].cubes[0].size = [1.0, 1.0, 1.0];
+        m.bones[0].cubes[0].origin = [-8.0, 0.0, -8.0];
+        m.bones[0].cubes[0].size = [16.0, 1.0, 16.0];
+        let issues = crate::validate::validate(&m);
+        assert!(!issues.iter().any(|i| i.code == "BBB024"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
+    }
+
+    #[test]
+    fn validator_enforces_size_envelope_not_model_centre() {
+        let mut m = preset("full").unwrap();
+        // span 30 (BBB021 ok) and overlaps the base block, but x max 23 > 22
+        m.bones[0].cubes[0].origin = [-7.0, 0.0, -8.0];
+        m.bones[0].cubes[0].size = [30.0, 16.0, 16.0];
         let issues = crate::validate::validate(&m);
         assert!(issues.iter().any(|i| i.code == "BBB024"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
+        // exactly at the envelope limits is allowed: x -22..8, y 14..30
+        m.bones[0].cubes[0].origin = [-22.0, 14.0, -8.0];
+        m.bones[0].cubes[0].size = [30.0, 16.0, 16.0];
+        let issues = crate::validate::validate(&m);
+        assert!(!issues.iter().any(|i| i.code == "BBB024"), "{:?}", issues);
+    }
+
+    #[test]
+    fn validator_requires_one_unit_inside_base_block() {
+        let mut m = preset("full").unwrap();
+        let set_cube = |m: &mut Model, origin: [f64; 3], size: [f64; 3]| {
+            m.bones[0].cubes[0].origin = origin;
+            m.bones[0].cubes[0].size = size;
+        };
+        // floating above the block: inside envelope/span limits, no overlap
+        set_cube(&mut m, [-8.0, 20.0, -8.0], [16.0, 1.0, 16.0]);
+        let issues = crate::validate::validate(&m);
+        assert!(issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB024"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
+        // 0.5 units of y-overlap is not enough; exactly 1 unit is enough
+        set_cube(&mut m, [-8.0, 15.5, -8.0], [16.0, 1.0, 16.0]);
+        let issues = crate::validate::validate(&m);
+        assert!(issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
+        set_cube(&mut m, [-8.0, 15.0, -8.0], [16.0, 1.0, 16.0]);
+        let issues = crate::validate::validate(&m);
+        assert!(!issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
+        // tiny cube at x=20..21 fits a shifted 30-box (no BBB024/BBB021) but
+        // none of it lies inside the base block -> BBB025 only
+        set_cube(&mut m, [20.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        let issues = crate::validate::validate(&m);
+        assert!(issues.iter().any(|i| i.code == "BBB025"), "{:?}", issues);
+        assert!(!issues.iter().any(|i| i.code == "BBB024"), "{:?}", issues);
         assert!(!issues.iter().any(|i| i.code == "BBB021"), "{:?}", issues);
     }
 
